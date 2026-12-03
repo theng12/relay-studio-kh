@@ -89,12 +89,20 @@ fn browsers() -> Result<Vec<Browser>, String> {
     }
     Ok(browsers)
 }
+fn support(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    app.path()
+        .app_data_dir()
+        .map_err(|_| "Relay support folder is unavailable.".to_string())
+}
 fn catalog(app: &tauri::AppHandle) -> Result<(Catalog, PathBuf), String> {
     let root = app
         .path()
         .resource_dir()
         .map_err(|_| "App resources are unavailable.")?
         .join("relay/extensions");
+    catalog_at(&root).map(|catalog| (catalog, root))
+}
+fn catalog_at(root: &Path) -> Result<Catalog, String> {
     let data = fs::read(root.join("index.json")).map_err(|_| {
         "Bundled extension index is unavailable. No installation has been performed."
     })?;
@@ -110,7 +118,7 @@ fn catalog(app: &tauri::AppHandle) -> Result<(Catalog, PathBuf), String> {
             "Bundled extension index does not contain the three expected extensions.".into(),
         );
     }
-    Ok((catalog, root))
+    Ok(catalog)
 }
 fn enabled_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     Ok(app
@@ -218,6 +226,9 @@ fn verified_file(root: &Path, file: &FileEntry) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 fn folder(app: &tauri::AppHandle, extension: &Extension) -> Result<PathBuf, String> {
+    folder_at(&support(app)?, extension)
+}
+fn folder_at(support: &Path, extension: &Extension) -> Result<PathBuf, String> {
     let version = extension
         .version
         .as_deref()
@@ -228,16 +239,19 @@ fn folder(app: &tauri::AppHandle, extension: &Extension) -> Result<PathBuf, Stri
         .as_deref()
         .filter(|value| hex(value, 64))
         .ok_or("Extension payload hash is unavailable.")?;
-    Ok(app
-        .path()
-        .app_data_dir()
-        .map_err(|_| "Relay support folder is unavailable.")?
+    Ok(support
         .join("extensions")
         .join(&extension.id)
         .join(format!("{version}-{hash}")))
 }
 fn selected(app: &tauri::AppHandle, id: &str) -> Result<(Extension, PathBuf), String> {
     let (catalog, root) = catalog(app)?;
+    selected_in(catalog, &root, id)
+}
+fn selected_at(root: &Path, id: &str) -> Result<(Extension, PathBuf), String> {
+    selected_in(catalog_at(root)?, root, id)
+}
+fn selected_in(catalog: Catalog, root: &Path, id: &str) -> Result<(Extension, PathBuf), String> {
     let extension = catalog
         .extensions
         .into_iter()
@@ -389,7 +403,58 @@ pub(crate) async fn open_extension_settings(
 }
 #[cfg(test)]
 mod tests {
-    use super::is_newer;
+    use super::{is_newer, refresh_copies_at};
+    use sha2::{Digest, Sha256};
+    use std::fs;
+
+    fn hex_of(bytes: &[u8]) -> String {
+        format!("{:x}", Sha256::digest(bytes))
+    }
+
+    /// The real bundle's shape: a catalog plus one reviewed payload per kind.
+    fn bundle(version: &str) -> (std::path::PathBuf, std::path::PathBuf) {
+        let root = std::env::temp_dir().join(format!("relay-bundle-{}-{version}", std::process::id()));
+        let support = std::env::temp_dir().join(format!("relay-support-{}-{version}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&support);
+        fs::create_dir_all(&root).unwrap();
+        fs::create_dir_all(&support).unwrap();
+        let mut entries = Vec::new();
+        for (id, commit) in [("video", 'a'), ("image", 'b'), ("audio", 'c')] {
+            let manifest = format!("{{\"manifest_version\":3,\"version\":\"{version}\"}}");
+            fs::create_dir_all(root.join(id)).unwrap();
+            fs::write(root.join(id).join("manifest.json"), &manifest).unwrap();
+            let manifest_hash = hex_of(manifest.as_bytes());
+            let payload = hex_of(format!("manifest.json {manifest_hash}").as_bytes());
+            entries.push(serde_json::json!({
+                "id": id,
+                "name": id,
+                "version": version,
+                "source_commit": commit.to_string().repeat(40),
+                "available": true,
+                "files": [{ "path": "manifest.json", "sha256": manifest_hash }],
+                "payload_sha256": payload,
+            }));
+        }
+        fs::write(root.join("index.json"), serde_json::json!({ "schema": 1, "extensions": entries }).to_string()).unwrap();
+        (root, support)
+    }
+
+    #[test]
+    fn a_bundled_version_is_prepared_once_into_the_support_folder() {
+        let (root, support) = bundle("2.0.0");
+        assert_eq!(refresh_copies_at(&root, &support), Vec::<String>::new());
+        let entries: Vec<_> = fs::read_dir(support.join("extensions").join("video")).unwrap().flatten().collect();
+        assert_eq!(entries.len(), 1, "one version folder for video");
+        let name = entries[0].file_name().to_string_lossy().into_owned();
+        assert!(name.starts_with("2.0.0-"), "folder is version-hash: {name}");
+        assert!(support.join("extensions/video").join(&name).join("manifest.json").is_file());
+        // A second launch with nothing new copies nothing and reports nothing.
+        assert_eq!(refresh_copies_at(&root, &support), Vec::<String>::new());
+        assert_eq!(fs::read_dir(support.join("extensions").join("video")).unwrap().count(), 1);
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&support);
+    }
 
     #[test]
     fn bundled_versions_compare_by_number_not_text() {
@@ -404,14 +469,13 @@ mod tests {
 // Copies one verified bundled payload into Relay's support folder. Version/hash folders are
 // immutable: an existing folder is verified and left alone, never rewritten.
 fn prepare_copy(app: &tauri::AppHandle, extension: &Extension, source: &Path) -> Result<String, String> {
-    let target = folder(app, extension)?;
+    prepare_copy_at(&support(app)?, extension, source)
+}
+fn prepare_copy_at(support: &Path, extension: &Extension, source: &Path) -> Result<String, String> {
+    let target = folder_at(support, extension)?;
     let parent = target
         .parent()
         .ok_or("Relay extension folder is unavailable.")?;
-    let support = app
-        .path()
-        .app_data_dir()
-        .map_err(|_| "Relay support folder is unavailable.")?;
     fs::create_dir_all(&support).map_err(|_| "Could not create Relay support folder.")?;
     for path in [support.join("extensions"), parent.to_path_buf()] {
         if path
@@ -490,9 +554,12 @@ fn is_newer(candidate: &str, installed: &str) -> bool {
 }
 // Versions already present in Relay's support folder for one extension.
 fn installed_versions(app: &tauri::AppHandle, id: &str) -> Vec<String> {
-    let Ok(support) = app.path().app_data_dir() else {
+    let Ok(support) = support(app) else {
         return Vec::new();
     };
+    installed_versions_at(&support, id)
+}
+fn installed_versions_at(support: &Path, id: &str) -> Vec<String> {
     let Ok(entries) = fs::read_dir(support.join("extensions").join(id)) else {
         return Vec::new();
     };
@@ -510,20 +577,33 @@ fn installed_versions(app: &tauri::AppHandle, id: &str) -> Vec<String> {
 /// newer version than the newest copy already there. Existing folders are never changed and
 /// no browser is reloaded. Problems are returned so the page can report them.
 pub(crate) fn refresh_bundled_copies(app: &tauri::AppHandle) -> Vec<String> {
+    let (Ok(resources), Ok(support)) = (
+        app.path()
+            .resource_dir()
+            .map_err(|_| "App resources are unavailable.".to_string()),
+        support(app),
+    ) else {
+        return vec!["App resources or Relay's support folder are unavailable.".into()];
+    };
+    refresh_copies_at(&resources.join("relay/extensions"), &support)
+}
+
+/// The copy step itself, on plain paths so it can be proved without a running app.
+fn refresh_copies_at(catalog_root: &Path, support: &Path) -> Vec<String> {
     let mut problems = Vec::new();
-    let (catalog, _) = match catalog(app) {
+    let catalog = match catalog_at(catalog_root) {
         Ok(value) => value,
         Err(error) => return vec![error],
     };
     for entry in catalog.extensions.iter().filter(|entry| entry.available) {
-        let (extension, source) = match selected(app, &entry.id) {
+        let (extension, source) = match selected_at(catalog_root, &entry.id) {
             Ok(value) => value,
             Err(error) => {
                 problems.push(format!("{}: {error}", entry.id));
                 continue;
             }
         };
-        let target = match folder(app, &extension) {
+        let target = match folder_at(support, &extension) {
             Ok(path) => path,
             Err(error) => {
                 problems.push(format!("{}: {error}", entry.id));
@@ -534,13 +614,13 @@ pub(crate) fn refresh_bundled_copies(app: &tauri::AppHandle) -> Vec<String> {
             continue;
         }
         let bundled = extension.version.clone().unwrap_or_default();
-        if installed_versions(app, &extension.id)
+        if installed_versions_at(support, &extension.id)
             .into_iter()
             .any(|installed| !is_newer(&bundled, &installed))
         {
             continue;
         }
-        if let Err(error) = prepare_copy(app, &extension, &source) {
+        if let Err(error) = prepare_copy_at(support, &extension, &source) {
             problems.push(format!("{}: {error}", extension.id));
         }
     }
