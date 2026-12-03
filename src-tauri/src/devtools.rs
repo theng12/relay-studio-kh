@@ -91,22 +91,31 @@ impl Devtools {
     /// Runs an expression inside one loaded extension's service worker, which is the only
     /// context allowed to write its storage while its own pages are unavailable.
     pub(crate) fn eval_in_extension(&mut self, extension_id: &str, expression: &str) -> Result<Value, String> {
-        let targets = self.call("Target.getTargets", serde_json::json!({}), None, Duration::from_secs(5))?;
+        // Extensions.loadUnpacked returns before Chrome finishes booting every MV3 service worker,
+        // so poll Target.getTargets briefly until the worker target registers.
         let prefix = format!("chrome-extension://{extension_id}/");
-        let target_id = targets
-            .get("result")
-            .and_then(|result| result.get("targetInfos"))
-            .and_then(Value::as_array)
-            .and_then(|infos| {
-                infos.iter().find_map(|info| {
-                    let kind = info.get("type").and_then(Value::as_str);
-                    let url = info.get("url").and_then(Value::as_str).unwrap_or("");
-                    (kind == Some("service_worker") && url.starts_with(&prefix))
-                        .then(|| info.get("targetId").and_then(Value::as_str).map(str::to_string))
-                        .flatten()
-                })
-            })
-            .ok_or("The extension's worker is not running in this browser.")?;
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let target_id = loop {
+            let targets = self.call("Target.getTargets", serde_json::json!({}), None, Duration::from_secs(5))?;
+            let found = targets
+                .get("result")
+                .and_then(|result| result.get("targetInfos"))
+                .and_then(Value::as_array)
+                .and_then(|infos| {
+                    infos.iter().find_map(|info| {
+                        let kind = info.get("type").and_then(Value::as_str);
+                        let url = info.get("url").and_then(Value::as_str).unwrap_or("");
+                        (kind == Some("service_worker") && url.starts_with(&prefix))
+                            .then(|| info.get("targetId").and_then(Value::as_str).map(str::to_string))
+                            .flatten()
+                    })
+                });
+            if found.is_some() || Instant::now() >= deadline {
+                break found;
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        .ok_or("The extension's worker is not running in this browser.")?;
         let attached = self.call(
             "Target.attachToTarget",
             serde_json::json!({ "targetId": target_id, "flatten": true }),
