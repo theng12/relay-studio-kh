@@ -279,13 +279,13 @@ fn seed_expression(local: &serde_json::Value, patch: Option<&serde_json::Value>)
     let local = serde_json::to_string(local).unwrap_or_else(|_| "{}".into());
     let merge = match patch {
         Some(patch) => format!(
-            "const sync = await chrome.storage.sync.get('settings');const settings = sync && typeof sync.settings === 'object' && sync.settings ? sync.settings : {{}};Object.assign(settings, {});await chrome.storage.sync.set({{ settings }});",
+            "const prevSync = await chrome.storage.sync.get('settings');const settings = prevSync && typeof prevSync.settings === 'object' && prevSync.settings ? prevSync.settings : {{}};Object.assign(settings, {});await chrome.storage.sync.set({{ settings }});",
             serde_json::to_string(patch).unwrap_or_else(|_| "{}".into())
         ),
         None => String::new(),
     };
     format!(
-        "(async () => {{{merge}await chrome.storage.local.set({local});const local = await chrome.storage.local.get(null);const sync = await chrome.storage.sync.get('settings');return {{ local, settings: (sync && sync.settings) || {{}} }};}})()"
+        "(async () => {{{merge}await chrome.storage.local.set({local});const local = await chrome.storage.local.get(null);const afterSync = await chrome.storage.sync.get('settings');return {{ local, settings: (afterSync && afterSync.settings) || {{}} }};}})()"
     )
 }
 
@@ -416,5 +416,16 @@ mod tests {
         assert_eq!(crate::storage::read_private(&path).unwrap(), b"secret");
         assert!(!path.with_extension("pending").exists());
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn seed_expression_with_patch_has_no_duplicate_const_bindings() {
+        let expr = seed_expression(
+            &serde_json::json!({ "gatewayWorkerToken": "t" }),
+            Some(&serde_json::json!({ "mode": "gateway", "gatewayUrl": "http://127.0.0.1:8787" })),
+        );
+        assert_eq!(expr.matches("const sync ").count(), 0);
+        assert_eq!(expr.matches("const prevSync ").count(), 1);
+        assert_eq!(expr.matches("const afterSync ").count(), 1);
     }
 }
