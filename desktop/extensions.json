@@ -4,22 +4,22 @@
     {
       "id": "unified",
       "name": "Story Studio Extension",
-      "version": "1.0.0",
-      "source_commit": "80fe7f8159ccab525e35131a07dde213d723bb57",
+      "version": "1.0.1",
+      "source_commit": "4319d400067bf4b7af67e3e90402503dbc17df7f",
       "accepted": true,
-      "manifest_sha256": "8ce4f30b35a6ba26aaa3826c8b6d9e52913c9fc8e5980e12d73cd30037e6d14c",
+      "manifest_sha256": "f02eb9515306056013d7867c1345286672840e6ba7cf85c15f7a6ee919a5d8a8",
       "files": [
         {
           "path": "CHANGELOG.md",
-          "sha256": "7ea13d0977840e0a45b26beeacd1f70f25d21031bba1c0dbf81f95dd932ede72"
+          "sha256": "b3f4c8ad475337f53306dbddfc92e4eccd357e560f1c2eefe8621e3d6f21a887"
         },
         {
           "path": "manifest.json",
-          "sha256": "8ce4f30b35a6ba26aaa3826c8b6d9e52913c9fc8e5980e12d73cd30037e6d14c"
+          "sha256": "f02eb9515306056013d7867c1345286672840e6ba7cf85c15f7a6ee919a5d8a8"
         },
         {
           "path": "src/background.js",
-          "sha256": "59869f4f62e5fe540b7778b344f432b74083bc695ed8ba2c1197474104a6e432"
+          "sha256": "4dd8690572df2df8c2919e4706132e6b4e443aa2ed56b0379c59bc0f4a2f461a"
         },
         {
           "path": "src/content/bridge-isolated.js",
