@@ -123,7 +123,7 @@
       "id": "image",
       "name": "Image generator",
       "version": "0.50.38",
-      "source_commit": "ca6355023d01cecdf6cd69380b8cd1040c25ea97",
+      "source_commit": "13c0cb84aba5c85f0dafaa593a6039b3bd9641a3",
       "accepted": true,
       "manifest_sha256": "bb4130c318039a8764497331ae032bdaf230fb9d1c8c9c33667b350742b105c8",
       "files": [
@@ -205,7 +205,7 @@
         },
         {
           "path": "src/lib/flow-exec.js",
-          "sha256": "b57860ac9df1413fbfe97939d6f57c00e9b94807892408122ee9c43dd2da304c"
+          "sha256": "c8df53214a3e064231d3fb933dfa2916cde6d6a04c7cee237ff9bc416715fcc0"
         },
         {
           "path": "src/lib/gateway-account.js",
