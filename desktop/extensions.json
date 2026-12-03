@@ -5,13 +5,13 @@
       "id": "video",
       "name": "Video generator",
       "version": "1.3.33",
-      "source_commit": "f1ed03e72e45892f21310eb58366eee352aeeeb4",
+      "source_commit": "2ec5df0590d4e35ae108dc80cdb5cc2db88ba409",
       "accepted": true,
       "manifest_sha256": "fe4395691262905e4bca88c02ab806e3c3b4eae47c27bef85913b05adefa2b71",
       "files": [
         {
           "path": "CHANGELOG.md",
-          "sha256": "47701a5f2011bdedd62d56f96faa0472d138db8ec523b379c3a30001ebce0be4"
+          "sha256": "f314555583ba5e1ddd552d7e58748ae8567a90e0e7553d32e957c65d5a293317"
         },
         {
           "path": "manifest.json",
@@ -19,7 +19,7 @@
         },
         {
           "path": "src/background.js",
-          "sha256": "35f19b4d56af749a5ed4c9d1f8597b0bd1f3e7887639ed336dd29384db59d7fe"
+          "sha256": "a7a4364cb86d1259e9f7825a3442a02c8e00ad719a6ac97216350a899462eccb"
         },
         {
           "path": "src/flow-recorder.js",
@@ -63,7 +63,7 @@
         },
         {
           "path": "src/lib/gateway-manager.js",
-          "sha256": "714e086afdf70ce411aec21184e02c3db01cc7552f69aaa588d278932edd3323"
+          "sha256": "c439ef1394a358f2516e4aa5404bb87e55a64abdc954d89a6c11deceb562686e"
         },
         {
           "path": "src/lib/gateway-worker.js",
@@ -83,7 +83,7 @@
         },
         {
           "path": "src/lib/video-models.js",
-          "sha256": "de61902275fb0ba894de33f5405e9ed8353f7030576a7e23e98d8b2285f0b22a"
+          "sha256": "fb41a71514d92b63229e0013633dc65634a5ea53bf5b672805254799600427a1"
         },
         {
           "path": "src/lib/video-panel.js",
@@ -123,13 +123,13 @@
       "id": "image",
       "name": "Image generator",
       "version": "0.50.38",
-      "source_commit": "68319a28d94028eab05a1a0260eb5a0f96fce42d",
+      "source_commit": "ca6355023d01cecdf6cd69380b8cd1040c25ea97",
       "accepted": true,
       "manifest_sha256": "bb4130c318039a8764497331ae032bdaf230fb9d1c8c9c33667b350742b105c8",
       "files": [
         {
           "path": "CHANGELOG.md",
-          "sha256": "fa556dc9bc33ea05aeca1e15c680fc87b23b982a0168cec1e472744ce1842a5a"
+          "sha256": "71a3ffe43ceb4ec6120950747bb1e7cd5c185ee2e09f255c98cb9360603c3444"
         },
         {
           "path": "manifest.json",
@@ -137,7 +137,7 @@
         },
         {
           "path": "src/background.js",
-          "sha256": "cd43241230a0fa44f6950f7562e1db8e08bdc6c681da17b34d92a997a017b3da"
+          "sha256": "4b3ae3b2ab29a725327b5505485b8a3f19f5afa417fa6bb8a10727d6305fc474"
         },
         {
           "path": "src/content/aistudio-main.js",
@@ -205,7 +205,7 @@
         },
         {
           "path": "src/lib/flow-exec.js",
-          "sha256": "dc41e08a8b6c4cebda130bf4497a32b370c4e8ec91fafd77821bdf8d56564b01"
+          "sha256": "b57860ac9df1413fbfe97939d6f57c00e9b94807892408122ee9c43dd2da304c"
         },
         {
           "path": "src/lib/gateway-account.js",
@@ -221,7 +221,7 @@
         },
         {
           "path": "src/lib/gateway-worker.js",
-          "sha256": "706862c9a888525deba2f0c4eac3bf07536ebb6225f2d2966dbfc0b4897a0a4e"
+          "sha256": "d1e093a88eb07eb682257b4c7eb392e535d96ee8affd0a0bbfda3f9f90ddb8e7"
         },
         {
           "path": "src/lib/model-identity.js",
