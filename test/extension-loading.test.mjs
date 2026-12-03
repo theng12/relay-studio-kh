@@ -9,13 +9,13 @@ test('Relay loads its extensions into every Chrome it opens, without --load-exte
   const devtools = await load('../src-tauri/src/devtools.rs');
   const extensions = await load('../src-tauri/src/extensions.rs');
   const setup = await load('../desktop/setup.mjs');
-  // Chrome 137+ ignores --load-extension. Installing and seeding happen in a short windowless
-  // preparation run over the control pipe; the browser the owner signs in with has no flags.
+  // Chrome 137+ ignores --load-extension and drops CDP-unpacked extensions on non-debug
+  // restarts, so worker launches retain the control pipe while extensions are enabled.
   assert.doesNotMatch(manager, /--load-extension/, 'the removed Chrome flag is not used');
   assert.match(devtools, /Extensions\.loadUnpacked/, 'extensions are loaded through Chrome\'s own debug protocol');
   assert.match(devtools, /remote-debugging-pipe/, 'the control pipe is how Chrome accepts the command');
-  assert.match(manager, /devtools\.load_unpacked/, 'a preparation run passes the extension folders to Chrome');
-  assert.match(manager, /--headless=new/, 'preparation is windowless and never a browsing session');
+  assert.match(manager, /load_unpacked\(&extension_directories\)/, 'launch passes the extension folders to Chrome');
+  assert.match(manager, /devtools::attach/, 'launch attaches Chrome\'s control pipe when extensions load');
   assert.match(manager, /loadable_extensions\(&shared\.app\)/, 'only available, enabled extensions are loaded');
   assert.match(extensions, /fn loadable_extensions/, 'the extension loader prepares folders on demand');
   assert.match(extensions, /fn set_extension_enabled/, 'the next launch follows the Extensions page choice');
@@ -75,14 +75,13 @@ test('account rows name the next pairing step and the bulk action never dies', a
   assert.match(browser, /crate::pairing::autopair/, 'saving a worker id re-runs pairing at once');
 });
 
-test('the browser the owner signs in with is ordinary Chrome, with no debugging flags', async () => {
+test('worker launches retain the control pipe so Chrome 158 keeps unpacked extensions loaded', async () => {
   const manager = await load('../src-tauri/src/browser_manager.rs');
   const launch = manager.slice(manager.indexOf('fn launch('), manager.indexOf('fn own_process_group'));
   assert.ok(launch.length > 0, 'the launch path is findable');
-  assert.doesNotMatch(launch, /remote-debugging|unsafe-extension-debugging/, 'a browsing launch carries no debugging flags');
-  assert.doesNotMatch(launch, /devtools::attach/, 'a browsing launch keeps no control pipe');
+  assert.match(launch, /devtools::attach/, 'worker launches attach Chrome\'s control pipe');
   assert.match(launch, /user_data_arg/, 'it still uses the account’s own profile folder');
-  assert.match(manager, /prepare_profile/, 'installing and seeding happen in a separate preparation run');
+  assert.match(launch, /seed_via_worker/, 'extensions are seeded through their own worker');
 });
 
 test('a worker row can be tested, says saved-vs-verified, and never sits empty without a reason', async () => {

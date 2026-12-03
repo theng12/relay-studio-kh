@@ -1389,13 +1389,17 @@ struct Shared {
     // Retained spawn leases: a live Child proves this exact pid is still our process, so its
     // start time may be captured safely and a reused pid is never adopted.
     children: Mutex<HashMap<u32, SpawnLease>>,
-    // Chrome's extension registry as it was when each open profile was prepared. The browsing
-    // browser is ordinary Chrome with no control pipe, so this is preparation-time truth.
+    // Chrome's extension registry as registered when each open profile launched.
     prepared: Mutex<HashMap<String, Vec<LoadedExtension>>>,
 }
 
 struct SpawnLease {
     child: Child,
+    // Session-scoped Chrome control pipe used to load, seed, and keep Relay's unpacked
+    // extensions active in Chrome 158; dropping it closes the pipe and Chrome, so the lease owns
+    // it for the process lifetime.
+    #[allow(dead_code)]
+    devtools: Option<super::devtools::Devtools>,
 }
 
 struct Inner {
@@ -3296,11 +3300,39 @@ fn forget_process(profile: &mut StoredProfile) {
 fn launch(shared: &Shared, profile: &mut StoredProfile, chrome: &Path) -> Result<(Vec<String>, Vec<String>), String> {
     let directory = profile_dir(shared, &profile.id)?;
     let (extension_directories, mut problems) = super::extensions::loadable_extensions(&shared.app);
-    let mut seeding = Vec::new();
+    let mut command = Command::new(chrome);
+    command.arg(user_data_arg(&directory));
+    own_process_group(&mut command);
+    // Chrome 158 purges CDP-loaded unpacked extensions across restarts without
+    // --enable-unsafe-extension-debugging, so worker profiles retain their control pipe for
+    // the lifetime of the browser process.
+    let mut devtools = None;
     if !extension_directories.is_empty() {
-        // The browser the owner uses is ordinary Chrome. Installing and seeding its extensions
-        // needs Chrome's control pipe, so that happens in a separate windowless preparation run,
-        // only when the installed payload or the saved connection has changed.
+        match super::devtools::attach(&mut command) {
+            Ok(attached) => devtools = Some(attached),
+            Err(error) => problems.push(error),
+        }
+    }
+    let child = command
+        .spawn()
+        .map_err(|_| "Could not start Google Chrome for this profile.".to_string())?;
+    let mut seeding = Vec::new();
+    if let Some(attached) = devtools.as_mut() {
+        attached.spawned();
+        let (load_problems, loaded) = attached.load_unpacked(&extension_directories);
+        problems.extend(load_problems);
+        let registered: Vec<LoadedExtension> = attached
+            .extensions()
+            .unwrap_or_default()
+            .iter()
+            .filter_map(loaded_from_registry)
+            .collect();
+        profile.prepared_extensions = registered.clone();
+        shared
+            .prepared
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(profile.id.clone(), registered);
         let origin = profile
             .binding_origin
             .clone()
@@ -3312,45 +3344,37 @@ fn launch(shared: &Shared, profile: &mut StoredProfile, chrome: &Path) -> Result
             .unwrap_or_default();
         match origin {
             Some(origin) => {
-                let fingerprint = prepared_fingerprint(&extension_directories, &origin, &machine);
-                if profile.prepared.as_deref() != Some(fingerprint.as_str()) {
-                    match prepare_profile(chrome, profile, &directory, &origin, &machine, &extension_directories) {
-                        Ok((prepare_problems, lines, loaded)) => {
-                            profile.prepared = Some(fingerprint);
-                            profile.prepared_extensions = loaded.clone();
-                            problems.extend(prepare_problems);
-                            seeding.extend(lines);
-                            shared
-                                .prepared
-                                .lock()
-                                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                                .insert(profile.id.clone(), loaded);
-                        }
-                        Err(error) => {
-                            // Never claim a preparation that did not happen; the browser still
-                            // opens so the owner can sign in and see the reason on its row.
-                            profile.prepared = None;
-                            problems.push(error);
-                        }
+                profile.prepared = Some(prepared_fingerprint(&extension_directories, &origin, &machine));
+                for (kind, bound) in [
+                    ("image", profile.image_worker_id.as_deref()),
+                    ("video", profile.video_worker_id.as_deref()),
+                    ("audio", profile.audio_worker_id.as_deref()),
+                ] {
+                    let Some(bound) = bound.filter(|value| !value.is_empty()) else { continue };
+                    let Some((_, extension_id)) = loaded
+                        .iter()
+                        .find(|(folder, _)| super::seeding::kind_for_dir(folder) == Some(kind))
+                    else {
+                        problems.push(format!("{kind}: not loaded in this browser"));
+                        continue;
+                    };
+                    let (seeded, line, readiness) =
+                        super::seeding::seed_via_worker(attached, kind, extension_id, Some(bound), &origin, &machine);
+                    if !seeded {
+                        problems.push(line.clone());
                     }
-                } else {
-                    seeding.push("extensions ready".to_string());
-                    shared
-                        .prepared
-                        .lock()
-                        .unwrap_or_else(|poisoned| poisoned.into_inner())
-                        .insert(profile.id.clone(), profile.prepared_extensions.clone());
+                    seeding.push(match readiness {
+                        Some(reason) => format!("{line} · {reason}"),
+                        None => line,
+                    });
                 }
             }
-            None => problems.push("extensions were not prepared — Relay has no Gateway address yet".to_string()),
+            None => {
+                profile.prepared = None;
+                problems.push("extensions were not seeded — Relay has no Gateway address yet".to_string());
+            }
         }
     }
-    let mut command = Command::new(chrome);
-    command.arg(user_data_arg(&directory));
-    own_process_group(&mut command);
-    let child = command
-        .spawn()
-        .map_err(|_| "Could not start Google Chrome for this profile.".to_string())?;
     let pid = child.id();
     let binary = chrome.to_string_lossy().into_owned();
     profile.pid = Some(pid);
@@ -3362,7 +3386,7 @@ fn launch(shared: &Shared, profile: &mut StoredProfile, chrome: &Path) -> Result
             .children
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        children.insert(pid, SpawnLease { child });
+        children.insert(pid, SpawnLease { child, devtools });
     }
     profile.pid_started = capture_identity(shared, pid, &binary);
     Ok((problems, seeding))
@@ -3393,76 +3417,6 @@ fn prepared_fingerprint(directories: &[PathBuf], origin: &str, machine: &str) ->
     hasher.update(b"\n");
     hasher.update(super::seeding::credentials_digest().as_bytes());
     format!("{:x}", hasher.finalize())
-}
-
-/// One windowless Chrome on the same profile: install/update the unpacked extensions, write each
-/// bound connection through the extension's own worker, read it back, read Chrome's registry, and
-/// exit. This process never shows a window and never loads a web page.
-fn prepare_profile(
-    chrome: &Path,
-    profile: &StoredProfile,
-    directory: &Path,
-    origin: &str,
-    machine: &str,
-    extension_directories: &[PathBuf],
-) -> Result<(Vec<String>, Vec<String>, Vec<LoadedExtension>), String> {
-    let mut command = Command::new(chrome);
-    command.arg(user_data_arg(directory));
-    command.arg("--no-first-run");
-    command.arg("--no-default-browser-check");
-    command.arg("--headless=new");
-    command.arg("--disable-gpu");
-    own_process_group(&mut command);
-    let mut devtools = super::devtools::attach(&mut command)?;
-    let mut child = command
-        .spawn()
-        .map_err(|_| "Could not start Relay's extension preparation.".to_string())?;
-    devtools.spawned();
-    let outcome = (|| -> Result<(Vec<String>, Vec<String>, Vec<LoadedExtension>), String> {
-        let (mut problems, loaded) = devtools.load_unpacked(extension_directories);
-        let registered = devtools
-            .extensions()
-            .unwrap_or_default()
-            .iter()
-            .filter_map(loaded_from_registry)
-            .collect();
-        let mut lines = Vec::new();
-        for (kind, bound) in [
-            ("image", profile.image_worker_id.as_deref()),
-            ("video", profile.video_worker_id.as_deref()),
-            ("audio", profile.audio_worker_id.as_deref()),
-        ] {
-            let Some(bound) = bound.filter(|value| !value.is_empty()) else { continue };
-            let Some((_, extension_id)) = loaded
-                .iter()
-                .find(|(folder, _)| super::seeding::kind_for_dir(folder) == Some(kind))
-            else {
-                problems.push(format!("{kind}: not loaded in this browser"));
-                continue;
-            };
-            let (seeded, line, readiness) =
-                super::seeding::seed_via_worker(&mut devtools, kind, extension_id, Some(bound), origin, machine);
-            if !seeded {
-                problems.push(line.clone());
-            }
-            lines.push(match readiness {
-                Some(reason) => format!("{line} · {reason}"),
-                None => line,
-            });
-        }
-        Ok((problems, lines, registered))
-    })();
-    // A clean shutdown where Chrome answers; a bound kill otherwise, so preparation cannot hang.
-    let _ = devtools.close_browser();
-    for _ in 0..30 {
-        if child.try_wait().is_ok_and(|status| status.is_some()) {
-            break;
-        }
-        thread::sleep(Duration::from_millis(100));
-    }
-    let _ = child.kill();
-    let _ = child.wait();
-    outcome
 }
 
 fn loaded_from_registry(value: &serde_json::Value) -> Option<LoadedExtension> {
