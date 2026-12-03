@@ -4,22 +4,22 @@
     {
       "id": "unified",
       "name": "Story Studio Extension",
-      "version": "1.1.1",
-      "source_commit": "5d7480d31af4224eaf50ec688fe6200a2f627450",
+      "version": "1.2.0",
+      "source_commit": "20c1287518cb501ae53c98d3a9b3fa7dc8a38c20",
       "accepted": true,
-      "manifest_sha256": "8972b61bef14b86a5a63938c60e9a84a908b667fbfbd8ee3069fb9d31ee1384d",
+      "manifest_sha256": "c6b9ad515575d63170a7a7edd010e441ade2efdb353b1976f34a72c46d2f89e9",
       "files": [
         {
           "path": "CHANGELOG.md",
-          "sha256": "28b40eef5161fb5d48aa6fd3f2d5f90c4bbe7c74932e5924bd5ff804d7cf0d53"
+          "sha256": "3c05e3dd6575a7605976faa69a6ba63066d21668f5ff54287525206e2fb82e9b"
         },
         {
           "path": "manifest.json",
-          "sha256": "8972b61bef14b86a5a63938c60e9a84a908b667fbfbd8ee3069fb9d31ee1384d"
+          "sha256": "c6b9ad515575d63170a7a7edd010e441ade2efdb353b1976f34a72c46d2f89e9"
         },
         {
           "path": "src/background.js",
-          "sha256": "990833e0a4a143226c7ed9fdca1b6044310e0aede9bd896295a662a814f87aae"
+          "sha256": "bf5ff26604f4f24afd923bff2170b8bc705f46f718d693c4c93a8d93af33913c"
         },
         {
           "path": "src/content/bridge-isolated.js",
@@ -55,23 +55,23 @@
         },
         {
           "path": "src/icons/icon.svg",
-          "sha256": "2503ee70540fae285a69951b2c8973cd8f939c8773167516ae777a2b3898bd54"
+          "sha256": "c151e698e394b7d9a26e8226459e15a58c97cc2dd42a157fbf5ada6fb0c71fb9"
         },
         {
           "path": "src/icons/icon128.png",
-          "sha256": "9291b104729f25d4436a3bc1ffb07e43756ec1fbf88c4a9ae744028231a3d68f"
+          "sha256": "0e425558829aa6b72361ce5e449539647ec02add2a4dcb9058a26a56906e1147"
         },
         {
           "path": "src/icons/icon16.png",
-          "sha256": "bdc70be1ecab45e16c2d7c88263219eb327b9b13d5397ad2edb20a523fb203ec"
+          "sha256": "00b0e102ed2078f4f7f2e42f10e0a5f4b2075872cb282d59e662f49534fa7b78"
         },
         {
           "path": "src/icons/icon32.png",
-          "sha256": "3adbd7c40824f491bdcbb3b6f16be6474dca62c589ef70827ca3687f4311af27"
+          "sha256": "3eff472c7d8dd29c4a1810460120b091e3fdd77c9f10dd6d4ad67dd5959d277f"
         },
         {
           "path": "src/icons/icon48.png",
-          "sha256": "ff870360e1a3ae73bcdef314f2d3cfa48943ec5c4b30e40ee207a7e1922667c8"
+          "sha256": "4ae9392d82f7f308c26e6abfab45e22043952b824800e8a33f07a2682f7ab201"
         },
         {
           "path": "src/lib/artifacts.js",
@@ -79,7 +79,7 @@
         },
         {
           "path": "src/lib/catalog.js",
-          "sha256": "b362364949bdc5549714850751f47291bd445761f8b872cb5154a7d4275d258b"
+          "sha256": "c7f7a27e9ff207696450aee5945a62486f2be84a89738f5b75b2cc6831cca74f"
         },
         {
           "path": "src/lib/config.js",
@@ -87,7 +87,7 @@
         },
         {
           "path": "src/lib/flow-exec.js",
-          "sha256": "8d1328f3b74adf9a27561a32179ce73f0dc10de850a16758f9b4d343fc57994e"
+          "sha256": "0c1ca59e677fb159395bdd84984f01830c695a96a398d925f1195517d60cdf7b"
         },
         {
           "path": "src/lib/flow-tabs.js",
@@ -99,19 +99,19 @@
         },
         {
           "path": "src/lib/providers.js",
-          "sha256": "c085ad09b95d079d948b57b3927ec9a182d58b0f2478ebc30a11b8518a99fc6a"
+          "sha256": "82109008eee965f8c926cf9f4ffe4bd5d67f5a1a6f0723b077d50c5e1e4b8665"
         },
         {
           "path": "src/panel/panel.css",
-          "sha256": "7f40d85cfee99164b90f00ced765070f13d72a46e8b0aad7412d9a9ab17bfca7"
+          "sha256": "2aae6b79f8c5090dc111f4683baf2a47e0c42ae99fef2ad92b8a1b864d4000dc"
         },
         {
           "path": "src/panel/panel.html",
-          "sha256": "349e196f7158c1f1d307019867f3bcc1497de5654cac1f8d00a6e74462e5a677"
+          "sha256": "d73e726c7bef622146670245e25988b55cf59c0a26b9cc5e012974cdd9ce51b6"
         },
         {
           "path": "src/panel/panel.js",
-          "sha256": "6355a78ffa3798b1da10b92dea331bc43527006f157c79dd7d6fc0abafac5e8f"
+          "sha256": "e6a51172d16a039ad829d24a4183f896a97004c965da8d1f861c12dfe79b8751"
         }
       ]
     }
