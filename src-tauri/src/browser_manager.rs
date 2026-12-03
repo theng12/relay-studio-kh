@@ -3345,28 +3345,56 @@ fn launch(shared: &Shared, profile: &mut StoredProfile, chrome: &Path) -> Result
         match origin {
             Some(origin) => {
                 profile.prepared = Some(prepared_fingerprint(&extension_directories, &origin, &machine));
-                for (kind, bound) in [
-                    ("image", profile.image_worker_id.as_deref()),
-                    ("video", profile.video_worker_id.as_deref()),
-                    ("audio", profile.audio_worker_id.as_deref()),
-                ] {
-                    let Some(bound) = bound.filter(|value| !value.is_empty()) else { continue };
-                    let Some((_, extension_id)) = loaded
-                        .iter()
-                        .find(|(folder, _)| super::seeding::kind_for_dir(folder) == Some(kind))
-                    else {
-                        problems.push(format!("{kind}: not loaded in this browser"));
-                        continue;
-                    };
-                    let (seeded, line, readiness) =
-                        super::seeding::seed_via_worker(attached, kind, extension_id, Some(bound), &origin, &machine);
-                    if !seeded {
-                        problems.push(line.clone());
+                if let Some((_, unified_extension_id)) = loaded
+                    .iter()
+                    .find(|(folder, _)| super::seeding::kind_for_dir(folder) == Some("unified"))
+                {
+                    let bound = super::seeding::stored("unified")
+                        .map(|(worker_id, _)| worker_id)
+                        .or_else(|| profile.image_worker_id.clone())
+                        .or_else(|| profile.video_worker_id.clone())
+                        .filter(|value| !value.is_empty());
+                    if let Some(bound) = bound {
+                        let (seeded, line, readiness) = super::seeding::seed_via_worker(
+                            attached,
+                            "unified",
+                            unified_extension_id,
+                            Some(&bound),
+                            &origin,
+                            &machine,
+                        );
+                        if !seeded {
+                            problems.push(line.clone());
+                        }
+                        seeding.push(match readiness {
+                            Some(reason) => format!("{line} · {reason}"),
+                            None => line,
+                        });
                     }
-                    seeding.push(match readiness {
-                        Some(reason) => format!("{line} · {reason}"),
-                        None => line,
-                    });
+                } else {
+                    for (kind, bound) in [
+                        ("image", profile.image_worker_id.as_deref()),
+                        ("video", profile.video_worker_id.as_deref()),
+                        ("audio", profile.audio_worker_id.as_deref()),
+                    ] {
+                        let Some(bound) = bound.filter(|value| !value.is_empty()) else { continue };
+                        let Some((_, extension_id)) = loaded
+                            .iter()
+                            .find(|(folder, _)| super::seeding::kind_for_dir(folder) == Some(kind))
+                        else {
+                            problems.push(format!("{kind}: not loaded in this browser"));
+                            continue;
+                        };
+                        let (seeded, line, readiness) =
+                            super::seeding::seed_via_worker(attached, kind, extension_id, Some(bound), &origin, &machine);
+                        if !seeded {
+                            problems.push(line.clone());
+                        }
+                        seeding.push(match readiness {
+                            Some(reason) => format!("{line} · {reason}"),
+                            None => line,
+                        });
+                    }
                 }
             }
             None => {

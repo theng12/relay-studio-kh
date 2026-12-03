@@ -4,8 +4,11 @@
 
 use std::ffi::CStr;
 use std::os::raw::c_char;
+use std::sync::atomic::{AtomicI32, Ordering};
 
 type StateFn = extern "C" fn(i32);
+
+static UPDATE_STATE: AtomicI32 = AtomicI32::new(0);
 
 extern "C" {
     fn kh_sparkle_start() -> i32;
@@ -15,7 +18,13 @@ extern "C" {
 
 /// 1 updating, 2 relaunching (set before the shim quits the app). The hold has already paused
 /// dispatch by then, so there is nothing for Relay to stop.
-extern "C" fn on_state(_state: i32) {}
+extern "C" fn on_state(state: i32) {
+    UPDATE_STATE.store(state, Ordering::SeqCst);
+}
+
+pub(crate) fn update_state() -> i32 {
+    UPDATE_STATE.load(Ordering::SeqCst)
+}
 
 /// 0 = started. Non-zero is a refusal (missing plist keys, another install in progress) and the
 /// reason is worth a log line; it never blocks Relay's own work.

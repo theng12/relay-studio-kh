@@ -8,9 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const EXTENSION_REPOS = {
-  video: '../chrome-extensions/story-studio-video-generator',
-  image: '../chrome-extensions/story-studio-image-generator',
-  audio: '../chrome-extensions/story-studio-audio-generator',
+  unified: '../chrome-extensions/story-studio-extension',
 };
 // Same reviewed scope as scripts/export-extension-drafts.mjs: popups fetch CHANGELOG.md.
 const SCOPE = ['manifest.json', 'src', 'CHANGELOG.md'];

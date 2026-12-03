@@ -18,12 +18,12 @@ const value = (input) => {
 
 function gatewayState(snapshot) {
   const support = snapshot.support || {};
-  if (support.manager_paired === false) return { label: 'Not paired', note: 'Pair a manager token in Gateway.' };
   const profiles = snapshot.profiles || [];
   const readings = profiles.map((profile) => connectionTier(profile.gateway));
   const connected = readings.filter((reading) => reading.label === 'Connected').length;
   const problem = readings.find((reading) => reading.tone === 'bad' || reading.tone === 'warn');
   if (connected) return { label: 'Connected', note: `${connected} of ${profiles.length} saved ${profiles.length === 1 ? 'account' : 'accounts'} report connected.` };
+  if (support.manager_paired === false) return { label: 'Not paired', note: 'Pair a manager token in Gateway.' };
   if (problem) return { label: problem.label, note: problem.detail || 'Gateway reports a problem.' };
   if (!profiles.length) return { label: 'Not checked', note: 'Connect on the Gateway page.' };
   return { label: 'Not checked', note: 'Gateway has not reported a connection state yet.' };

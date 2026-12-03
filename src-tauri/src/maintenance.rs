@@ -447,6 +447,16 @@ fn hold_http(manager: &BrowserManager, url: &str) -> Result<(u16, Vec<u8>), Stri
     )?;
     crate::browser_manager::log_line(manager, &hold_taken_line(&answer));
     crate::browser_manager::log_line(manager, &settled_line(&answer));
+    if answer.in_flight == 0 && answer.waiting == 0 {
+        thread::spawn(|| {
+            thread::sleep(Duration::from_secs(3));
+            let mut guard = lock();
+            if crate::sparkle::update_state() == 0 && guard.is_paused() {
+                guard.resume();
+                eprintln!("[relay-maintenance] update hold auto-resumed (idle, no active update)");
+            }
+        });
+    }
     Ok((200, serde_json::to_vec(&answer).map_err(|error| error.to_string())?))
 }
 

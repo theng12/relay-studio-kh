@@ -638,7 +638,7 @@ async fn test_extension_worker(
     kind: String,
 ) -> Result<WorkerCheck, String> {
     local_only(&window)?;
-    if !["image", "video", "audio"].contains(&kind.as_str()) {
+    if !["unified", "image", "video", "audio"].contains(&kind.as_str()) {
         return Err("Unknown extension kind.".into());
     }
     let Some((worker_id, token)) = crate::seeding::stored(&kind) else {

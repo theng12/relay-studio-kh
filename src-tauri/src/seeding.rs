@@ -6,9 +6,9 @@ use sha2::Digest;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-// Only kinds with a per-account binding can be seeded; audio has none, so it is never offered.
-pub(crate) const KINDS: [&str; 3] = ["image", "video", "audio"];
-const FOLDER_KINDS: [&str; 3] = ["image", "video", "audio"];
+// Unified covers image + video + audio; legacy kinds remain valid for backwards compatibility.
+pub(crate) const KINDS: [&str; 4] = ["unified", "image", "video", "audio"];
+const FOLDER_KINDS: [&str; 4] = ["unified", "image", "video", "audio"];
 const FILE_VERSION: u8 = 1;
 
 static STORE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
@@ -56,6 +56,7 @@ enum ReadOutcome {
 
 fn label(kind: &str) -> &'static str {
     match kind {
+        "unified" => "Story Studio",
         "image" => "Image",
         "video" => "Video",
         _ => "Audio",
@@ -178,6 +179,10 @@ fn local_values(kind: &str, stored: &Stored, origin: &str, machine_id: &str) -> 
     let origin = serde_json::Value::String(origin.to_string());
     let machine = serde_json::Value::String(machine_id.to_string());
     Some(match kind {
+        "unified" => serde_json::json!({
+            "unifiedGatewayToken": token,
+            "gatewayRelayMachineId": machine,
+        }),
         "image" => serde_json::json!({
             "gatewayConnection": {
                 "gatewayModeEnabled": true,
@@ -203,9 +208,15 @@ fn local_values(kind: &str, stored: &Stored, origin: &str, machine_id: &str) -> 
     })
 }
 
-/// Fields merged into the synced `settings` object (video/audio keep mode + address there).
+/// Fields merged into the synced settings object (`unifiedSettings` for unified, `settings` for legacy video/audio).
 fn settings_patch(kind: &str, stored: &Stored, origin: &str) -> Option<serde_json::Value> {
     Some(match kind {
+        "unified" => serde_json::json!({
+            "gatewayAuto": true,
+            "gatewayUrl": origin,
+            "gatewayWorkerId": stored.worker_id,
+            "gatewayKind": "all",
+        }),
         "image" => return None,
         "video" => serde_json::json!({
             "mode": "gateway",
@@ -252,7 +263,8 @@ pub(crate) fn seed_via_worker(
     let Some(local) = local_values(kind, &stored, origin, machine_id) else {
         return (false, format!("{}: not seeded — unsupported kind", label(kind)), None);
     };
-    let expression = seed_expression(&local, settings_patch(kind, &stored, origin).as_ref());
+    let sync_key = if kind == "unified" { "unifiedSettings" } else { "settings" };
+    let expression = seed_expression_with_key(sync_key, &local, settings_patch(kind, &stored, origin).as_ref());
     let mut last = String::new();
     for attempt in 0..3 {
         if attempt > 0 {
@@ -275,18 +287,23 @@ pub(crate) fn seed_via_worker(
 
 /// The worker expression: merge the synced settings patch, write local, then read both back so
 /// Relay verifies the extension's own view rather than its intention.
-fn seed_expression(local: &serde_json::Value, patch: Option<&serde_json::Value>) -> String {
+fn seed_expression_with_key(sync_key: &str, local: &serde_json::Value, patch: Option<&serde_json::Value>) -> String {
     let local = serde_json::to_string(local).unwrap_or_else(|_| "{}".into());
     let merge = match patch {
         Some(patch) => format!(
-            "const prevSync = await chrome.storage.sync.get('settings');const settings = prevSync && typeof prevSync.settings === 'object' && prevSync.settings ? prevSync.settings : {{}};Object.assign(settings, {});await chrome.storage.sync.set({{ settings }});",
+            "const prevSync = await chrome.storage.sync.get('{sync_key}');const settings = prevSync && typeof prevSync.{sync_key} === 'object' && prevSync.{sync_key} ? prevSync.{sync_key} : {{}};Object.assign(settings, {});await chrome.storage.sync.set({{ {sync_key}: settings }});",
             serde_json::to_string(patch).unwrap_or_else(|_| "{}".into())
         ),
         None => String::new(),
     };
     format!(
-        "(async () => {{{merge}await chrome.storage.local.set({local});const local = await chrome.storage.local.get(null);const afterSync = await chrome.storage.sync.get('settings');return {{ local, settings: (afterSync && afterSync.settings) || {{}} }};}})()"
+        "(async () => {{{merge}await chrome.storage.local.set({local});const local = await chrome.storage.local.get(null);const afterSync = await chrome.storage.sync.get('{sync_key}');return {{ local, settings: (afterSync && afterSync.{sync_key}) || {{}} }};}})()"
     )
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+fn seed_expression(local: &serde_json::Value, patch: Option<&serde_json::Value>) -> String {
+    seed_expression_with_key("settings", local, patch)
 }
 
 fn holds_connection(kind: &str, value: &serde_json::Value) -> bool {
@@ -296,6 +313,12 @@ fn holds_connection(kind: &str, value: &serde_json::Value) -> bool {
     let local = value.get("local").cloned().unwrap_or(serde_json::Value::Null);
     let settings = value.get("settings").cloned().unwrap_or(serde_json::Value::Null);
     match kind {
+        "unified" => {
+            settings.get("gatewayAuto").and_then(serde_json::Value::as_bool) == Some(true)
+                && has(&settings, "gatewayUrl")
+                && has(&settings, "gatewayWorkerId")
+                && has(&local, "unifiedGatewayToken")
+        }
         "image" => {
             let connection = local.get("gatewayConnection").cloned().unwrap_or(serde_json::Value::Null);
             local.get("imageGeneratorWorkMode").and_then(serde_json::Value::as_str) == Some("gateway")
@@ -427,5 +450,17 @@ mod tests {
         assert_eq!(expr.matches("const sync ").count(), 0);
         assert_eq!(expr.matches("const prevSync ").count(), 1);
         assert_eq!(expr.matches("const afterSync ").count(), 1);
+    }
+
+    #[test]
+    fn unified_seeding_builds_and_verifies_unified_storage_keys() {
+        let stored = Stored { worker_id: "studio-unified-1".into(), token: "ekw_u".into() };
+        let local = local_values("unified", &stored, "http://127.0.0.1:8787", "m1").unwrap();
+        let patch = settings_patch("unified", &stored, "http://127.0.0.1:8787").unwrap();
+        let expr = seed_expression_with_key("unifiedSettings", &local, Some(&patch));
+        assert!(expr.contains("unifiedSettings"));
+        assert!(expr.contains("unifiedGatewayToken"));
+        let readback = serde_json::json!({ "local": local, "settings": patch });
+        assert!(holds_connection("unified", &readback));
     }
 }

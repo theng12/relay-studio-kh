@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-export const EXTENSION_KINDS = ['video', 'image', 'audio'];
+export const EXTENSION_KINDS = ['unified'];
 
 const HEX64 = /^[0-9a-f]{64}$/;
 const COMMIT40 = /^[0-9a-f]{40}$/;

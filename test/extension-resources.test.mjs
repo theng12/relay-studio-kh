@@ -37,17 +37,15 @@ function acceptedEntry(f, id, files, { version = '1.2.3', tamper, manifest = { m
   return { id, name: `${id} connector`, version, source_commit: COMMIT, accepted: true, manifest_sha256: sha(manifestBytes), files: lock };
 }
 
-test('all-unavailable catalog stays honest; require-complete blocks the release', () => {
+test('unavailable catalog stays honest; require-complete blocks the release', () => {
   const f = fixture();
-  writeCatalog(f, [unavailable('video'), unavailable('image'), unavailable('audio')]);
+  writeCatalog(f, [unavailable('unified')]);
   const outRoot = f.out();
   const result = prepareExtensionResources({ catalogPath: f.catalogPath, outputRoot: outRoot, payloadRoot: f.payloadRoot });
   assert.deepEqual(result, { rows: [
-    { id: 'video', name: 'video connector', version: null, source_commit: null, available: false, required: true, reason: 'video extension not reviewed yet', files: [], payload_sha256: null },
-    { id: 'image', name: 'image connector', version: null, source_commit: null, available: false, required: true, reason: 'image extension not reviewed yet', files: [], payload_sha256: null },
-    { id: 'audio', name: 'audio connector', version: null, source_commit: null, available: false, required: true, reason: 'audio extension not reviewed yet', files: [], payload_sha256: null },
-  ], available: 0, total: 3 });
-  assert.equal(fs.existsSync(path.join(outRoot, 'extensions', 'video')), false);
+    { id: 'unified', name: 'unified connector', version: null, source_commit: null, available: false, required: true, reason: 'unified extension not reviewed yet', files: [], payload_sha256: null },
+  ], available: 0, total: 1 });
+  assert.equal(fs.existsSync(path.join(outRoot, 'extensions', 'unified')), false);
   const strictOut = f.out();
   assert.throws(
     () => prepareExtensionResources({ catalogPath: f.catalogPath, outputRoot: strictOut, payloadRoot: f.payloadRoot, requireComplete: true }),
@@ -58,8 +56,8 @@ test('all-unavailable catalog stays honest; require-complete blocks the release'
 test('accepted MV3 payload is validated, staged and hashed deterministically', () => {
   const f = fixture();
   const content = 'chrome.runtime.onMessage.addListener(() => {});\n';
-  const entry = acceptedEntry(f, 'video', { 'content.js': content });
-  writeCatalog(f, [entry, unavailable('image'), unavailable('audio')]);
+  const entry = acceptedEntry(f, 'unified', { 'content.js': content });
+  writeCatalog(f, [entry]);
   const outRoot = f.out();
   const result = prepareExtensionResources({ catalogPath: f.catalogPath, outputRoot: outRoot, payloadRoot: f.payloadRoot });
   assert.throws(() => prepareExtensionResources({ catalogPath: f.catalogPath, outputRoot: f.out() }), /set RELAY_EXTENSION_PAYLOADS/);
@@ -70,82 +68,77 @@ test('accepted MV3 payload is validated, staged and hashed deterministically', (
   assert.deepEqual(row.files.map((x) => x.path), ['content.js', 'manifest.json']);
   const expected = sha(Buffer.from(row.files.map((x) => `${x.path} ${x.sha256}`).sort().join('\n')));
   assert.equal(row.payload_sha256, expected);
-  assert.equal(fs.readFileSync(path.join(outRoot, 'extensions', 'video', 'content.js'), 'utf8'), content);
+  assert.equal(fs.readFileSync(path.join(outRoot, 'extensions', 'unified', 'content.js'), 'utf8'), content);
   const index = JSON.parse(fs.readFileSync(path.join(outRoot, 'extensions', 'index.json'), 'utf8'));
-  assert.equal(index.extensions.length, 3);
-  assert.equal(index.extensions[1].available, false);
+  assert.equal(index.extensions.length, 1);
+  assert.equal(index.extensions[0].available, true);
 });
 
 test('tampered bytes, wrong version and missing payload fail loudly, never downgrade', () => {
   const f = fixture();
-  const entry = acceptedEntry(f, 'video', { 'content.js': 'x' }, { tamper: 'content.js' });
-  writeCatalog(f, [entry, unavailable('image'), unavailable('audio')]);
+  const entry = acceptedEntry(f, 'unified', { 'content.js': 'x' }, { tamper: 'content.js' });
+  writeCatalog(f, [entry]);
   assert.throws(() => prepareExtensionResources({ catalogPath: f.catalogPath, outputRoot: f.out(), payloadRoot: f.payloadRoot }), /hash mismatch for content.js/);
 
   const f2 = fixture();
-  const mismatch = acceptedEntry(f2, 'video', { 'content.js': 'x' }, { version: '9.9.9' });
-  writeCatalog(f2, [mismatch, unavailable('image'), unavailable('audio')]);
+  const mismatch = acceptedEntry(f2, 'unified', { 'content.js': 'x' }, { version: '9.9.9' });
+  writeCatalog(f2, [mismatch]);
   assert.throws(() => prepareExtensionResources({ catalogPath: f2.catalogPath, outputRoot: f2.out(), payloadRoot: f2.payloadRoot }), /catalog version/);
 
   const f3 = fixture();
-  writeCatalog(f3, [{ id: 'video', name: 'video connector', version: '1.0.0', source_commit: COMMIT, accepted: true, manifest_sha256: 'b'.repeat(64), files: [{ path: 'manifest.json', sha256: 'c'.repeat(64) }] }, unavailable('image'), unavailable('audio')]);
+  writeCatalog(f3, [{ id: 'unified', name: 'unified connector', version: '1.0.0', source_commit: COMMIT, accepted: true, manifest_sha256: 'b'.repeat(64), files: [{ path: 'manifest.json', sha256: 'c'.repeat(64) }] }]);
   assert.throws(() => prepareExtensionResources({ catalogPath: f3.catalogPath, outputRoot: f3.out(), payloadRoot: f3.payloadRoot }), /payload directory missing/);
 });
 
 test('traversal, unlisted files and symlinks in the payload are refused', (t) => {
   const f = fixture();
-  const traversal = acceptedEntry(f, 'video', { 'content.js': 'x' });
+  const traversal = acceptedEntry(f, 'unified', { 'content.js': 'x' });
   traversal.files.push({ path: '../escape', sha256: 'd'.repeat(64) });
-  writeCatalog(f, [traversal, unavailable('image'), unavailable('audio')]);
+  writeCatalog(f, [traversal]);
   assert.throws(() => prepareExtensionResources({ catalogPath: f.catalogPath, outputRoot: f.out(), payloadRoot: f.payloadRoot }), /bad lock entry/);
 
   const f2 = fixture();
-  acceptedEntry(f2, 'video', { 'content.js': 'x' });
-  fs.writeFileSync(path.join(f2.payloadRoot, 'video', 'notes.txt'), 'unreviewed');
-  writeCatalog(f2, [acceptedEntry(f2, 'video', { 'content.js': 'x' }), unavailable('image'), unavailable('audio')]);
+  acceptedEntry(f2, 'unified', { 'content.js': 'x' });
+  fs.writeFileSync(path.join(f2.payloadRoot, 'unified', 'notes.txt'), 'unreviewed');
+  writeCatalog(f2, [acceptedEntry(f2, 'unified', { 'content.js': 'x' })]);
   assert.throws(() => prepareExtensionResources({ catalogPath: f2.catalogPath, outputRoot: f2.out(), payloadRoot: f2.payloadRoot }), /unlisted files notes.txt/);
 
   const f3 = fixture();
-  const entry = acceptedEntry(f3, 'video', { 'content.js': 'x' });
+  const entry = acceptedEntry(f3, 'unified', { 'content.js': 'x' });
   try {
-    fs.symlinkSync(path.join(f3.payloadRoot, 'video', 'content.js'), path.join(f3.payloadRoot, 'video', 'link.js'));
+    fs.symlinkSync(path.join(f3.payloadRoot, 'unified', 'content.js'), path.join(f3.payloadRoot, 'unified', 'link.js'));
   } catch {
     t.skip('volume without symlink support');
     return;
   }
-  writeCatalog(f3, [entry, unavailable('image'), unavailable('audio')]);
+  writeCatalog(f3, [entry]);
   assert.throws(() => prepareExtensionResources({ catalogPath: f3.catalogPath, outputRoot: f3.out(), payloadRoot: f3.payloadRoot }), /symlink refused/);
 });
 
-test('strict release accepts all three reviewed payloads and rejects malformed versions', () => {
+test('strict release accepts reviewed unified payload and rejects malformed versions', () => {
   const f = fixture();
-  const entries = ['video', 'image', 'audio'].map(id => acceptedEntry(f, id, { 'worker.js': '/* fixture */' }));
+  const entries = [acceptedEntry(f, 'unified', { 'worker.js': '/* fixture */' })];
   writeCatalog(f, entries);
-  assert.equal(prepareExtensionResources({ catalogPath: f.catalogPath, outputRoot: f.out(), payloadRoot: f.payloadRoot, requireComplete: true }).available, 3);
+  assert.equal(prepareExtensionResources({ catalogPath: f.catalogPath, outputRoot: f.out(), payloadRoot: f.payloadRoot, requireComplete: true }).available, 1);
   entries[0].version = '1.70000'; writeCatalog(f, entries);
   assert.throws(() => prepareExtensionResources({ catalogPath: f.catalogPath, outputRoot: f.out(), payloadRoot: f.payloadRoot, requireComplete: true }), /valid Chrome manifest version/);
 });
 
-test('owner-skipped optional audio never blocks required image/video or silently becomes available', () => {
+test('optional unified extension and invalid required type are handled properly', () => {
   const f = fixture();
-  const video = acceptedEntry(f, 'video', { 'worker.js': '/* reviewed video fixture */' });
-  const image = acceptedEntry(f, 'image', { 'worker.js': '/* reviewed image fixture */' });
-  const audio = { ...unavailable('audio', 'Owner skipped browser TTS; optional off'), required: false };
-  writeCatalog(f, [video, image, audio]);
+  const unified = { ...unavailable('unified', 'Owner skipped browser extension'), required: false };
+  writeCatalog(f, [unified]);
   const out = f.out();
   const result = prepareExtensionResources({ catalogPath: f.catalogPath, outputRoot: out, payloadRoot: f.payloadRoot, requireComplete: true });
-  assert.equal(result.available, 2);
-  assert.deepEqual(result.rows.map(row => [row.id, row.required, row.available]), [['video', true, true], ['image', true, true], ['audio', false, false]]);
-  assert.equal(fs.existsSync(path.join(out, 'extensions', 'audio')), false);
-  writeCatalog(f, [video, unavailable('image'), audio]);
-  assert.throws(() => prepareExtensionResources({ catalogPath: f.catalogPath, outputRoot: f.out(), payloadRoot: f.payloadRoot, requireComplete: true }), /required extensions unavailable: image/);
-  writeCatalog(f, [video, image, { ...audio, required: 'false' }]);
+  assert.equal(result.available, 0);
+  assert.deepEqual(result.rows.map(row => [row.id, row.required, row.available]), [['unified', false, false]]);
+  writeCatalog(f, [{ ...unified, required: 'false' }]);
   assert.throws(() => prepareExtensionResources({ catalogPath: f.catalogPath, outputRoot: f.out(), payloadRoot: f.payloadRoot, requireComplete: true }), /required must be true or false/);
 });
 
 test('existing output root is refused, never wiped', () => {
   const f = fixture();
-  writeCatalog(f, [unavailable('video'), unavailable('image'), unavailable('audio')]);
+  writeCatalog(f, [unavailable('unified')]);
   const outRoot = f.out();
   prepareExtensionResources({ catalogPath: f.catalogPath, outputRoot: outRoot, payloadRoot: f.payloadRoot });
   assert.throws(() => prepareExtensionResources({ catalogPath: f.catalogPath, outputRoot: outRoot, payloadRoot: f.payloadRoot }), /refusing to overwrite/);

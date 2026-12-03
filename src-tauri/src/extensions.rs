@@ -109,13 +109,11 @@ fn catalog_at(root: &Path) -> Result<Catalog, String> {
     let catalog: Catalog =
         serde_json::from_slice(&data).map_err(|_| "Bundled extension index is invalid.")?;
     if catalog.schema != 1
-        || catalog.extensions.len() != 3
-        || ["video", "image", "audio"]
-            .iter()
-            .any(|id| catalog.extensions.iter().filter(|e| e.id == *id).count() != 1)
+        || catalog.extensions.len() != 1
+        || catalog.extensions[0].id != "unified"
     {
         return Err(
-            "Bundled extension index does not contain the three expected extensions.".into(),
+            "Bundled extension index does not contain the expected unified extension.".into(),
         );
     }
     Ok(catalog)
@@ -420,7 +418,7 @@ mod tests {
         fs::create_dir_all(&root).unwrap();
         fs::create_dir_all(&support).unwrap();
         let mut entries = Vec::new();
-        for (id, commit) in [("video", 'a'), ("image", 'b'), ("audio", 'c')] {
+        for (id, commit) in [("unified", 'a')] {
             let manifest = format!("{{\"manifest_version\":3,\"version\":\"{version}\"}}");
             fs::create_dir_all(root.join(id)).unwrap();
             fs::write(root.join(id).join("manifest.json"), &manifest).unwrap();
@@ -444,14 +442,14 @@ mod tests {
     fn a_bundled_version_is_prepared_once_into_the_support_folder() {
         let (root, support) = bundle("2.0.0");
         assert_eq!(refresh_copies_at(&root, &support), Vec::<String>::new());
-        let entries: Vec<_> = fs::read_dir(support.join("extensions").join("video")).unwrap().flatten().collect();
-        assert_eq!(entries.len(), 1, "one version folder for video");
+        let entries: Vec<_> = fs::read_dir(support.join("extensions").join("unified")).unwrap().flatten().collect();
+        assert_eq!(entries.len(), 1, "one version folder for unified");
         let name = entries[0].file_name().to_string_lossy().into_owned();
         assert!(name.starts_with("2.0.0-"), "folder is version-hash: {name}");
-        assert!(support.join("extensions/video").join(&name).join("manifest.json").is_file());
+        assert!(support.join("extensions/unified").join(&name).join("manifest.json").is_file());
         // A second launch with nothing new copies nothing and reports nothing.
         assert_eq!(refresh_copies_at(&root, &support), Vec::<String>::new());
-        assert_eq!(fs::read_dir(support.join("extensions").join("video")).unwrap().count(), 1);
+        assert_eq!(fs::read_dir(support.join("extensions").join("unified")).unwrap().count(), 1);
         let _ = fs::remove_dir_all(&root);
         let _ = fs::remove_dir_all(&support);
     }

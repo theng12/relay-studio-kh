@@ -19,7 +19,11 @@ function renderFooterStatus(snapshot) {
   const paired = support.manager_paired === true || support.gateway_manager_paired === true
     || support.pairing_paired === true || (typeof support.pairing === 'object' && support.pairing?.paired === true);
   const connected = snapshot.profiles.filter((profile) => profile.gateway?.connection === 'connected').length;
-  $('footer-status').textContent = `${paired ? 'Paired' : 'Not paired'} · ${connected} connected`;
+  if (connected > 0 && !paired) {
+    $('footer-status').textContent = `Connected · ${connected} active`;
+  } else {
+    $('footer-status').textContent = `${paired ? 'Paired' : 'Not paired'} · ${connected} connected`;
+  }
 }
 accounts.subscribe(renderFooterStatus);
 $('support-link').addEventListener('click', () => invoke('open_support_link').catch(showError));
@@ -163,7 +167,7 @@ $('image-price').addEventListener('change', async () => {
   }
 });
 
-const WORKER_KINDS = { image: 'Image', video: 'Video', audio: 'Audio' };
+const WORKER_KINDS = { unified: 'Story Studio (All)', image: 'Image', video: 'Video', audio: 'Audio' };
 // The last live check per kind, kept for this session only: saving or removing a token clears it.
 const workerChecks = {};
 const CHECK_STATE_CLASS = { verified: 'ok', unreachable: 'bad', refused: 'bad', mismatch: 'bad', error: 'bad', 'no-token': 'off' };
