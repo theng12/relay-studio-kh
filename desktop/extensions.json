@@ -5,13 +5,13 @@
       "id": "video",
       "name": "Video generator",
       "version": "1.3.33",
-      "source_commit": "849e744cb7be90899702c9869db0701b374b26ec",
+      "source_commit": "f1ed03e72e45892f21310eb58366eee352aeeeb4",
       "accepted": true,
       "manifest_sha256": "fe4395691262905e4bca88c02ab806e3c3b4eae47c27bef85913b05adefa2b71",
       "files": [
         {
           "path": "CHANGELOG.md",
-          "sha256": "8b0cd8332a8c9ee0e234622d8caa1e3ff24da612f9dfe5a24d675f7e1b7fb69c"
+          "sha256": "47701a5f2011bdedd62d56f96faa0472d138db8ec523b379c3a30001ebce0be4"
         },
         {
           "path": "manifest.json",
@@ -59,7 +59,7 @@
         },
         {
           "path": "src/lib/gateway-client.js",
-          "sha256": "1494456fea59c1b3288c7a0c37ccc4e64b75b6ed3f2b8da30906b3fc7df84b3a"
+          "sha256": "f8bb669add6ef9b7ae2678336e146678eaad9cefd1d1d43406582805f4aea6ca"
         },
         {
           "path": "src/lib/gateway-manager.js",
@@ -99,7 +99,7 @@
         },
         {
           "path": "src/options/options.html",
-          "sha256": "9092b4db8b44a76765bbb6dc0fb8292c470b989fd618bb016eda3829ac97cc93"
+          "sha256": "b20098e7ec29ac49a787c109517bbfd21bdd5087c62f8f300223023e0c1b7326"
         },
         {
           "path": "src/options/options.js",
@@ -123,13 +123,13 @@
       "id": "image",
       "name": "Image generator",
       "version": "0.50.38",
-      "source_commit": "fff5c36f1c3ddd8fab836824956258dcb65436de",
+      "source_commit": "68319a28d94028eab05a1a0260eb5a0f96fce42d",
       "accepted": true,
       "manifest_sha256": "bb4130c318039a8764497331ae032bdaf230fb9d1c8c9c33667b350742b105c8",
       "files": [
         {
           "path": "CHANGELOG.md",
-          "sha256": "8ee074650cf4966d550de5f4d7b097ddccff41d28490bb90c7b55c8cceae5ed7"
+          "sha256": "fa556dc9bc33ea05aeca1e15c680fc87b23b982a0168cec1e472744ce1842a5a"
         },
         {
           "path": "manifest.json",
@@ -217,7 +217,7 @@
         },
         {
           "path": "src/lib/gateway-client.js",
-          "sha256": "cb1a343bbf2c95cecd2f26d3b7d2bc9062d2461e9918231f2f63422ea3b9d331"
+          "sha256": "d775292624c23d6454ab9e48b046b936e88e2b3cd057c07550c1bccf7504a9b5"
         },
         {
           "path": "src/lib/gateway-worker.js",
@@ -277,7 +277,7 @@
         },
         {
           "path": "src/options/options.html",
-          "sha256": "1a8476e2a2be3a4897d145af823f5af7381ec04c11beb9bb511344b5b5339e4b"
+          "sha256": "7fe4bac45db5a7e92951fd652dfffbf0525f190b6982c06f26f53f2cb5cf262c"
         },
         {
           "path": "src/options/options.js",
@@ -289,7 +289,7 @@
         },
         {
           "path": "src/popup/popup.html",
-          "sha256": "26013e6a8f9092b00824eda6568b7be0c2983dafa5e542dbe3dbe44d149cdf07"
+          "sha256": "8badc8d063ffbe178df61c883342f9b2c2ddcc5e12a7e357757b3f62ef6e2e3f"
         },
         {
           "path": "src/popup/popup.js",
@@ -301,14 +301,14 @@
       "id": "audio",
       "name": "Audio generator — not working yet",
       "version": "0.7.38",
-      "source_commit": "d80d8fff121121fd62c1ba4f96d2408f4120cc1c",
+      "source_commit": "ecf5d17453d573a9172af71240e69e103eaf3697",
       "required": false,
       "accepted": true,
       "manifest_sha256": "ad51ac0a3877bd9ace86dc173b26deb89b40949ab4b5d45aa1d4b6870956068a",
       "files": [
         {
           "path": "CHANGELOG.md",
-          "sha256": "1118ff3cf9e8a19229cc19653c64f5a13611b93ceb26be819b5e4da463b71090"
+          "sha256": "d247f5ad137c9412ef0cbbe975856b8299b1053398fac4db98bfee26f8a485a1"
         },
         {
           "path": "manifest.json",
@@ -380,7 +380,7 @@
         },
         {
           "path": "src/lib/gateway-client.js",
-          "sha256": "12942a2a9bba0b513590f78ba3f84464c41efb8493a91d2f80d24283c62581c5"
+          "sha256": "8d86c893aecfa10f4ac4d4e188d38776d499b77a27d7be55fa34cec7be187749"
         },
         {
           "path": "src/lib/providers.js",
@@ -404,7 +404,7 @@
         },
         {
           "path": "src/options/options.html",
-          "sha256": "e670e030b7d9890ed3166c18adae884a6c0f34ee03f16e016d45d39db9750220"
+          "sha256": "fc2295d49221b6b7481f9b8b364c9ee26db863e0c38c3eba4bc1a643b454219a"
         },
         {
           "path": "src/options/options.js",
