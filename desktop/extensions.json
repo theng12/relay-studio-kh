@@ -4,18 +4,18 @@
     {
       "id": "unified",
       "name": "Story Studio Extension",
-      "version": "1.1.0",
-      "source_commit": "61bf9adc554b0bf034fa0fbf70ce8a4a6db0385b",
+      "version": "1.1.1",
+      "source_commit": "5d7480d31af4224eaf50ec688fe6200a2f627450",
       "accepted": true,
-      "manifest_sha256": "8a370fe5d08610cfe2855f807e35d5f531762e6f6174cdaa3fe8fb44e1cf700f",
+      "manifest_sha256": "8972b61bef14b86a5a63938c60e9a84a908b667fbfbd8ee3069fb9d31ee1384d",
       "files": [
         {
           "path": "CHANGELOG.md",
-          "sha256": "2b4481049fafdfb4f89ca5f303e2cc1ec7c99b2a7d9c2ce07e322f3193259755"
+          "sha256": "28b40eef5161fb5d48aa6fd3f2d5f90c4bbe7c74932e5924bd5ff804d7cf0d53"
         },
         {
           "path": "manifest.json",
-          "sha256": "8a370fe5d08610cfe2855f807e35d5f531762e6f6174cdaa3fe8fb44e1cf700f"
+          "sha256": "8972b61bef14b86a5a63938c60e9a84a908b667fbfbd8ee3069fb9d31ee1384d"
         },
         {
           "path": "src/background.js",
@@ -103,7 +103,7 @@
         },
         {
           "path": "src/panel/panel.css",
-          "sha256": "8829f5af5f0445c8e69dc3d73f0cad828718834abb4f6c4695f2d0f05ab860ba"
+          "sha256": "7f40d85cfee99164b90f00ced765070f13d72a46e8b0aad7412d9a9ab17bfca7"
         },
         {
           "path": "src/panel/panel.html",
