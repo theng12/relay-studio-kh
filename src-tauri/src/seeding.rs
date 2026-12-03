@@ -1,7 +1,8 @@
 //! Extension worker credentials entered once in Relay, kept in a private file in Relay's own
-//! support folder (mode 0600), and seeded into the extension inside each Chrome Relay opens.
-//! The token is never returned to the page after saving and never written to browser storage.
+//! support folder (mode 0600), and seeded into the extension when a profile is prepared, through
+//! the extension's own worker. The token is never returned to the page after saving.
 use serde::Serialize;
+use sha2::Digest;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -216,102 +217,119 @@ fn settings_patch(kind: &str, stored: &Stored, origin: &str) -> Option<serde_jso
     })
 }
 
-/// Extensions storage replies are a key/value object; older Chrome nests {name,value} rows.
-fn items_object(value: &serde_json::Value) -> serde_json::Value {
-    if let Some(rows) = value.as_array() {
-        let mut map = serde_json::Map::new();
-        for row in rows {
-            if let (Some(name), Some(item)) = (row.get("name").and_then(|name| name.as_str()), row.get("value")) {
-                map.insert(name.to_string(), item.clone());
-            }
-        }
-        return serde_json::Value::Object(map);
-    }
-    value.clone()
+/// Digest of the credential file: a token change re-prepares every profile, a no-op does not.
+pub(crate) fn credentials_digest() -> String {
+    let bytes = store_path()
+        .ok()
+        .and_then(|path| std::fs::read(path).ok())
+        .unwrap_or_default();
+    format!("{:x}", sha2::Sha256::digest(&bytes))
 }
 
-/// Seeds one loaded extension for this profile. Returns the honest line shown on the profile row.
-pub(crate) fn seed_extension(devtools: &mut super::devtools::Devtools, kind: &str, extension_id: &str, bound_worker_id: Option<&str>, origin: &str, machine_id: &str) -> String {
+/// Writes one extension's connection through its own service worker, then reads it back. The
+/// worker is the only context allowed to write storage in a headless preparation browser, where
+/// Chrome's own storage API reports no browser context. A worker that is not up yet is retried.
+/// Returns (seeded and verified, the honest row line, the extension's readiness reason).
+pub(crate) fn seed_via_worker(
+    devtools: &mut super::devtools::Devtools,
+    kind: &str,
+    extension_id: &str,
+    bound_worker_id: Option<&str>,
+    origin: &str,
+    machine_id: &str,
+) -> (bool, String, Option<String>) {
     let Some(bound) = bound_worker_id.filter(|value| !value.is_empty()) else {
-        return format!("{}: not seeded — no worker id is bound to this account", label(kind));
+        return (false, format!("{}: not seeded — no worker id is bound to this account", label(kind)), None);
     };
     let stored = match read(kind) {
         ReadOutcome::Found(value) => value,
-        ReadOutcome::Missing => return format!("{}: not seeded — no worker token saved in Relay", label(kind)),
-        ReadOutcome::Unreadable => return format!("{}: not seeded — its saved worker token could not be read; save it again", label(kind)),
+        ReadOutcome::Missing => return (false, format!("{}: not seeded — no worker token saved in Relay", label(kind)), None),
+        ReadOutcome::Unreadable => return (false, format!("{}: not seeded — its saved worker token could not be read; save it again", label(kind)), None),
     };
     if stored.worker_id != bound {
-        return format!("{}: not seeded — the saved token belongs to worker {}, not {}", label(kind), stored.worker_id, bound);
+        return (false, format!("{}: not seeded — the saved token belongs to worker {}, not {}", label(kind), stored.worker_id, bound), None);
     }
     let Some(local) = local_values(kind, &stored, origin, machine_id) else {
-        return format!("{}: not seeded — unsupported kind", label(kind));
+        return (false, format!("{}: not seeded — unsupported kind", label(kind)), None);
     };
-    // Storage items are written by Chrome itself; no service worker is woken or evaluated.
-    let written = (|| -> Result<(), String> {
-        if let Some(patch) = settings_patch(kind, &stored, origin) {
-            let current = devtools.get_storage_items(extension_id, "sync", Some(vec!["settings".into()]))?;
-            let current = items_object(&current);
-            let mut settings = current.get("settings").cloned().unwrap_or_else(|| serde_json::json!({}));
-            if !settings.is_object() {
-                settings = serde_json::json!({});
-            }
-            for (key, value) in patch.as_object().into_iter().flatten() {
-                settings[key] = value.clone();
-            }
-            devtools.set_storage_items(extension_id, "sync", serde_json::json!({ "settings": settings }))?;
+    let expression = seed_expression(&local, settings_patch(kind, &stored, origin).as_ref());
+    let mut last = String::new();
+    for attempt in 0..3 {
+        if attempt > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(400));
         }
-        devtools.set_storage_items(extension_id, "local", local)?;
-        Ok(())
-    })();
-    match written {
-        Ok(()) => format!("{}: seeded as {}", label(kind), bound),
-        Err(error) => format!("{}: not seeded — {error}", label(kind)),
+        match devtools.eval_in_extension(extension_id, &expression) {
+            Ok(value) => {
+                let readiness = readiness_reason(&value);
+                return if holds_connection(kind, &value) {
+                    (true, format!("{}: seeded as {}", label(kind), bound), readiness)
+                } else {
+                    (false, format!("{}: written but the extension does not hold the connection (read-back failed)", label(kind)), readiness)
+                };
+            }
+            Err(error) => last = error,
+        }
     }
+    (false, format!("{}: not seeded — {last}", label(kind)), None)
 }
 
-/// Seeds and proves it: a write that did not land is reported as a failure, never as "seeded".
-pub(crate) fn seed_and_verify(devtools: &mut super::devtools::Devtools, kind: &str, extension_id: &str, bound_worker_id: Option<&str>, origin: &str, machine_id: &str) -> (bool, String) {
-    let note = seed_extension(devtools, kind, extension_id, bound_worker_id, origin, machine_id);
-    if !note.contains(": seeded") {
-        return (false, note);
-    }
+/// The worker expression: merge the synced settings patch, write local, then read both back so
+/// Relay verifies the extension's own view rather than its intention.
+fn seed_expression(local: &serde_json::Value, patch: Option<&serde_json::Value>) -> String {
+    let local = serde_json::to_string(local).unwrap_or_else(|_| "{}".into());
+    let merge = match patch {
+        Some(patch) => format!(
+            "const sync = await chrome.storage.sync.get('settings');const settings = sync && typeof sync.settings === 'object' && sync.settings ? sync.settings : {{}};Object.assign(settings, {});await chrome.storage.sync.set({{ settings }});",
+            serde_json::to_string(patch).unwrap_or_else(|_| "{}".into())
+        ),
+        None => String::new(),
+    };
+    format!(
+        "(async () => {{{merge}await chrome.storage.local.set({local});const local = await chrome.storage.local.get(null);const sync = await chrome.storage.sync.get('settings');return {{ local, settings: (sync && sync.settings) || {{}} }};}})()"
+    )
+}
+
+fn holds_connection(kind: &str, value: &serde_json::Value) -> bool {
     let has = |value: &serde_json::Value, key: &str| {
         value.get(key).and_then(serde_json::Value::as_str).is_some_and(|text| !text.is_empty())
     };
-    let check = (|| -> Result<bool, String> {
-        let local = items_object(&devtools.get_storage_items(extension_id, "local", None)?);
-        match kind {
-            "image" => {
-                let connection = local.get("gatewayConnection").cloned().unwrap_or(serde_json::Value::Null);
-                Ok(local.get("imageGeneratorWorkMode").and_then(serde_json::Value::as_str) == Some("gateway")
-                    && has(&connection, "gatewayUrl")
-                    && has(&connection, "gatewayWorkerId")
-                    && has(&connection, "gatewayToken"))
-            }
-            "video" => {
-                let sync = items_object(&devtools.get_storage_items(extension_id, "sync", Some(vec!["settings".into()]))?);
-                let settings = sync.get("settings").cloned().unwrap_or(serde_json::Value::Null);
-                Ok(settings.get("mode").and_then(serde_json::Value::as_str) == Some("gateway")
-                    && has(&settings, "gatewayUrl")
-                    && has(&settings, "gatewayWorkerId")
-                    && has(&local, "gatewayWorkerToken"))
-            }
-            "audio" => {
-                let sync = items_object(&devtools.get_storage_items(extension_id, "sync", Some(vec!["settings".into()]))?);
-                let settings = sync.get("settings").cloned().unwrap_or(serde_json::Value::Null);
-                Ok(settings.get("mode").and_then(serde_json::Value::as_str) == Some("gateway")
-                    && has(&local, "gatewayBaseUrl")
-                    && has(&local, "gatewayWorkerId")
-                    && has(&local, "gatewayWorkerToken"))
-            }
-            _ => Err("unsupported kind".into()),
+    let local = value.get("local").cloned().unwrap_or(serde_json::Value::Null);
+    let settings = value.get("settings").cloned().unwrap_or(serde_json::Value::Null);
+    match kind {
+        "image" => {
+            let connection = local.get("gatewayConnection").cloned().unwrap_or(serde_json::Value::Null);
+            local.get("imageGeneratorWorkMode").and_then(serde_json::Value::as_str) == Some("gateway")
+                && has(&connection, "gatewayUrl")
+                && has(&connection, "gatewayWorkerId")
+                && has(&connection, "gatewayToken")
         }
-    })();
-    match check {
-        Ok(true) => (true, note),
-        Ok(false) => (false, format!("{}: written but the extension does not hold the connection (read-back failed)", label(kind))),
-        Err(error) => (false, format!("{}: written but could not be read back — {error}", label(kind))),
+        "video" => {
+            settings.get("mode").and_then(serde_json::Value::as_str) == Some("gateway")
+                && has(&settings, "gatewayUrl")
+                && has(&settings, "gatewayWorkerId")
+                && has(&local, "gatewayWorkerToken")
+        }
+        "audio" => {
+            settings.get("mode").and_then(serde_json::Value::as_str) == Some("gateway")
+                && has(&local, "gatewayBaseUrl")
+                && has(&local, "gatewayWorkerId")
+                && has(&local, "gatewayWorkerToken")
+        }
+        _ => false,
     }
+}
+
+/// The extension's own readiness object, if it published one.
+fn readiness_reason(value: &serde_json::Value) -> Option<String> {
+    let local = value.get("local")?;
+    let readiness = local.get("gatewayReadiness")?;
+    let readiness = match readiness {
+        serde_json::Value::String(text) => serde_json::from_str(text).unwrap_or(serde_json::Value::Null),
+        other => other.clone(),
+    };
+    (readiness.get("ready").and_then(serde_json::Value::as_bool) == Some(false))
+        .then(|| readiness.get("reason").and_then(serde_json::Value::as_str).map(str::to_string))
+        .flatten()
 }
 
 #[tauri::command]
@@ -371,13 +389,22 @@ mod tests {
     }
 
     #[test]
-    fn storage_replies_accept_objects_and_rows() {
-        let object = items_object(&serde_json::json!({ "gatewayReadiness": { "ready": true } }));
-        assert_eq!(object.pointer("/gatewayReadiness/ready").and_then(serde_json::Value::as_bool), Some(true));
-        let rows = items_object(&serde_json::json!([
-            { "name": "gatewayReadiness", "value": { "ready": false, "reason": "No open Flow tab." } }
-        ]));
-        assert_eq!(rows.pointer("/gatewayReadiness/reason").and_then(serde_json::Value::as_str), Some("No open Flow tab."));
+    fn read_back_must_show_the_connection_or_it_is_not_seeded() {
+        let seeded = serde_json::json!({
+            "local": { "gatewayWorkerToken": "t", "gatewayBaseUrl": "http://127.0.0.1:8787", "gatewayWorkerId": "w" },
+            "settings": { "mode": "gateway" }
+        });
+        assert!(holds_connection("audio", &seeded));
+        let missing = serde_json::json!({ "local": { "gatewayWorkerId": "w" }, "settings": { "mode": "gateway" } });
+        assert!(!holds_connection("audio", &missing));
+    }
+
+    #[test]
+    fn readiness_reports_the_extensions_own_reason() {
+        let value = serde_json::json!({ "local": { "gatewayReadiness": { "ready": false, "reason": "No open Flow tab." } } });
+        assert_eq!(readiness_reason(&value).as_deref(), Some("No open Flow tab."));
+        let ready = serde_json::json!({ "local": { "gatewayReadiness": { "ready": true } } });
+        assert!(readiness_reason(&ready).is_none());
     }
 
     #[test]

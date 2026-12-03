@@ -1,5 +1,10 @@
 # What's New
 
+## 0.3.42 — 2026-12-03
+- Relay's Chrome now starts as an ordinary browser, so Google sign-in works again: no debugging flags and no control pipe on any browser you use. Relay still installs its extensions and gives them their Gateway connection, in a short hidden preparation run that never shows a window and happens only when an extension version or saved connection changes.
+- An account row now says when a saved worker connection will take effect (on its next open), and the extensions page's "Check extensions in open browsers" reports what was installed when each account was prepared instead of claiming a live read.
+- Nothing else about how Relay works changes: results still reach Gateway the same way, and pacing is unchanged.
+
 ## 0.3.41 — 2026-11-25
 - Relay now bundles newer browser extensions: video 1.3.32 and image 0.50.36 (manifest sha256 ad81a7ab…, f213caef…). They are the versions their repos serve today; audio stays at 0.7.37.
 - Relay now carries the current version of the shared update component every studio app uses. How updating works is unchanged.

@@ -9,12 +9,13 @@ test('Relay loads its extensions into every Chrome it opens, without --load-exte
   const devtools = await load('../src-tauri/src/devtools.rs');
   const extensions = await load('../src-tauri/src/extensions.rs');
   const setup = await load('../desktop/setup.mjs');
-  // Chrome 137+ ignores --load-extension; the supported route is Extensions.loadUnpacked over
-  // --remote-debugging-pipe, held open for the browser's lifetime.
+  // Chrome 137+ ignores --load-extension. Installing and seeding happen in a short windowless
+  // preparation run over the control pipe; the browser the owner signs in with has no flags.
   assert.doesNotMatch(manager, /--load-extension/, 'the removed Chrome flag is not used');
   assert.match(devtools, /Extensions\.loadUnpacked/, 'extensions are loaded through Chrome\'s own debug protocol');
   assert.match(devtools, /remote-debugging-pipe/, 'the control pipe is how Chrome accepts the command');
-  assert.match(manager, /attached\.load_unpacked/, 'a launch passes the prepared extension folders to Chrome');
+  assert.match(manager, /devtools\.load_unpacked/, 'a preparation run passes the extension folders to Chrome');
+  assert.match(manager, /--headless=new/, 'preparation is windowless and never a browsing session');
   assert.match(manager, /loadable_extensions\(&shared\.app\)/, 'only available, enabled extensions are loaded');
   assert.match(extensions, /fn loadable_extensions/, 'the extension loader prepares folders on demand');
   assert.match(extensions, /fn set_extension_enabled/, 'the next launch follows the Extensions page choice');
@@ -30,7 +31,7 @@ test('Relay seeds bound workers into the extensions it opens, never inventing co
   const app = await load('../desktop/app.mjs');
   const html = await load('../desktop/index.html');
   const accounts = await load('../desktop/accounts.mjs');
-  assert.match(manager, /seeding::seed_and_verify/, 'each opened browser seeds its extensions and reads them back');
+  assert.match(manager, /seeding::seed_via_worker/, 'each prepared profile seeds its extensions and reads them back');
   assert.match(manager, /extension-workers\.json/, "worker tokens live in Relay's own data file");
   assert.match(manager, /manager-token\.json/, "the manager token lives in Relay's own data file");
   assert.doesNotMatch(seeding, /security_framework/, 'no Keychain path remains');
@@ -72,4 +73,14 @@ test('account rows name the next pairing step and the bulk action never dies', a
   assert.match(app, /pairing_refresh/, 'opening the Gateway page re-runs pairing');
   assert.match(native, /pairing::pairing_refresh/, 'the refresh command is registered');
   assert.match(browser, /crate::pairing::autopair/, 'saving a worker id re-runs pairing at once');
+});
+
+test('the browser the owner signs in with is ordinary Chrome, with no debugging flags', async () => {
+  const manager = await load('../src-tauri/src/browser_manager.rs');
+  const launch = manager.slice(manager.indexOf('fn launch('), manager.indexOf('fn own_process_group'));
+  assert.ok(launch.length > 0, 'the launch path is findable');
+  assert.doesNotMatch(launch, /remote-debugging|unsafe-extension-debugging/, 'a browsing launch carries no debugging flags');
+  assert.doesNotMatch(launch, /devtools::attach/, 'a browsing launch keeps no control pipe');
+  assert.match(launch, /user_data_arg/, 'it still uses the account’s own profile folder');
+  assert.match(manager, /prepare_profile/, 'installing and seeding happen in a separate preparation run');
 });

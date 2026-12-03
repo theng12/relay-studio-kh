@@ -1,7 +1,8 @@
-//! Loads Relay's unpacked extensions into the Chrome it starts. Branded Chrome 137+ ignores
-//! `--load-extension`; the supported route is `Extensions.loadUnpacked` over
-//! `--remote-debugging-pipe`. The pipe is session-scoped and closing it ends Chrome, so the
-//! spawn lease keeps both ends alive until the process exits.
+//! Installs and seeds Relay's unpacked extensions in a short, windowless Chrome used only to
+//! prepare a profile. Branded Chrome 137+ ignores `--load-extension`; the supported route is
+//! `Extensions.loadUnpacked` over `--remote-debugging-pipe`, and Chrome 158 needs both the pipe
+//! and `--enable-unsafe-extension-debugging`. The browser the owner signs in with is started
+//! without either flag and never holds this pipe.
 use serde_json::Value;
 use std::io::{pipe, PipeReader, PipeWriter, Read, Write};
 use std::os::fd::{AsFd, AsRawFd};

@@ -3,11 +3,12 @@ import bundled from './extension-info.mjs';
 export async function setupExtensions(invoke, showError) {
   const $ = id => document.getElementById(id);
   const list = $('extensions');
-  // Chrome's own registry, read through the control pipe Relay keeps on each browser it opened.
+  // Chrome's registry as it was when each open profile was prepared. The browser the owner uses
+  // is ordinary Chrome with no control pipe, so this is preparation-time truth, not a live read.
   const check = document.createElement('button');
   check.type = 'button';
   check.className = 'ghost';
-  check.textContent = 'Check loaded in open browsers';
+  check.textContent = 'Check extensions in open browsers';
   check.addEventListener('click', async () => {
     check.disabled = true;
     try {

@@ -13,7 +13,7 @@ anything marked **live** needs an installed build and the owner's window slot.
 | Focus an open account | Press **Focus** or click the row | The same window comes forward; no second profile starts | Fixture click; pid identity tests | Live pending |
 | Close an account without Force | Press **Close** | Row says **Closing**, then **Closed**; no `Waiting to close` beyond 20 s; paid work blocks it | `close_step` unit test; fixture Close click | Live pending |
 | Open during a close | Press **Open** while Closing | Intent is saved; the account opens when the old process is gone | Source path `desired_open` + reconcile launch | Live pending |
-| Seeding after open | Open an account whose worker is bound | Row ends with "connection verified in the browser"; extension storage holds URL/token/worker/mode | `seeding` Rust tests (write/read shapes), `seed_and_verify` path | Live pending (needs real Chrome) |
+| Preparation before open | Open an account whose worker is bound, with a changed extension version or saved connection | A windowless preparation Chrome briefly starts; the row shows "seeded as …"; the browsing Chrome starts with no debugging flags and the extension holds URL/token/worker/mode | `seeding` Rust tests (expression, read-back, readiness), `prepared_fingerprint` skip test, JS invariant "ordinary Chrome" | Live pending (needs real Chrome + a signed-in profile) |
 | Extension connected state | Open the side panel after Relay seeds | Panel says "Connected through Relay · <machine>", fields behind Details, no prompt | Image/video/audio source tests; contrast test | Live pending |
 | Switch layout | Choose Compact / Card / Table | Layout changes at once; choice survives restart | `accounts.test.mjs` view assertions; Rust view tests | Render gate |
 | Row overflow | Press ⋯ | Menu opens with Show details and Delete; Escape or outside click closes it | Source test (`row-menu`) | Render gate |
@@ -28,7 +28,7 @@ anything marked **live** needs an installed build and the owner's window slot.
 | Capability | Source of truth | Read by | Status |
 |---|---|---|---|
 | Browser process state | `ps` start time + retained spawn lease | `reconcile` (1 s with the page open) | Verified from live process data; not exercised in this gate |
-| Extension connection | Chrome `Extensions.getStorageItems` after seeding | Relay seeding read-back | Code path tested; live read-back pending |
+| Extension connection | The extension's own `chrome.storage` read back through its worker during preparation | Relay preparation read-back | Code path tested; live read-back pending |
 | Extension readiness | `gatewayReadiness` object written by the worker each tick | Panel and Relay row | Source tests; live pending |
 | Gateway worker state | `/api/workers/manager` `connectionState` (G1, 114af12) | Row label via manager token | Mapping tested; live pending |
 | Gateway account/credits | `/api/workers/manager` accounts | Credits line | Existing tests; live pending |

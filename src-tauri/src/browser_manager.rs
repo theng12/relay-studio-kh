@@ -1,8 +1,11 @@
 //! Relay-owned Chrome profile lifecycle.
 //!
-//! Real Chrome processes, each with its own Relay app-support user-data-dir. Relay never copies
-//! Chrome credentials and never passes security-weakening flags. Process identity is the pid plus
-//! the process start time observed at launch, so a reused pid is never treated as ours.
+//! Real Chrome processes, each with its own Relay app-support user-data-dir. The browser the
+//! owner uses is ordinary Chrome: no debugging flags and no control pipe. Installing and seeding
+//! its extensions needs Chrome's control pipe, so that runs once in a separate, windowless
+//! preparation process whenever the extension payload or the saved connection changes. Relay
+//! never copies Chrome credentials. Process identity is the pid plus the process start time
+//! observed at launch, so a reused pid is never treated as ours.
 //!
 //! Gateway authentication and worker readback are supplied by the parent-owned manager_gateway
 //! module through `ManagerGateway`. Until it is installed every Gateway field is unknown, pacing
@@ -1199,6 +1202,15 @@ struct StoredProfile {
     close_requested_at: Option<f64>,
     #[serde(default)]
     open_failures: u32,
+    /// Fingerprint of the extension folders, Gateway origin and seed this profile was last
+    /// prepared with. A browsing launch is ordinary Chrome; preparation happens only when this
+    /// no longer matches what Relay would install and seed today.
+    #[serde(default)]
+    prepared: Option<String>,
+    /// Chrome's registry for this profile as it was at preparation. Kept so the setup page stays
+    /// preparation-time truth after a Relay restart, without a live read.
+    #[serde(default)]
+    prepared_extensions: Vec<LoadedExtension>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -1377,13 +1389,13 @@ struct Shared {
     // Retained spawn leases: a live Child proves this exact pid is still our process, so its
     // start time may be captured safely and a reused pid is never adopted.
     children: Mutex<HashMap<u32, SpawnLease>>,
+    // Chrome's extension registry as it was when each open profile was prepared. The browsing
+    // browser is ordinary Chrome with no control pipe, so this is preparation-time truth.
+    prepared: Mutex<HashMap<String, Vec<LoadedExtension>>>,
 }
 
 struct SpawnLease {
     child: Child,
-    // Session-scoped Chrome control pipe used to load and report Relay's extensions; dropping it
-    // ends Chrome, so the lease owns it for the process lifetime.
-    devtools: Option<super::devtools::Devtools>,
 }
 
 struct Inner {
@@ -1447,6 +1459,7 @@ pub(crate) fn init(app: &tauri::AppHandle) -> Result<BrowserManager, String> {
         chrome,
         gateway,
         children: Mutex::new(HashMap::new()),
+        prepared: Mutex::new(HashMap::new()),
         inner: Mutex::new(Inner {
             stored,
             load_error,
@@ -1712,6 +1725,11 @@ pub(crate) fn manager_delete_profile(
             return Err("Close this browser before deleting the account.".into());
         }
         let folder = shared.profiles_dir.join(&stored.profiles[index].id);
+        shared
+            .prepared
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(&profile_id);
         stored.profiles.remove(index);
         save_state(&shared.state_path, &stored)?;
         guard.stored = Some(stored);
@@ -1723,7 +1741,7 @@ pub(crate) fn manager_delete_profile(
     finish(shared)
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 pub(crate) struct LoadedExtension {
     id: String,
     name: String,
@@ -1759,144 +1777,6 @@ pub(crate) fn record_seeding(shared: &Shared, profile_id: &str, note: &str) {
     }
 }
 
-
-/// Seeds an already-open browser again and reads the connection back out of the extension.
-/// Opening must not wait on extension startup, so this runs on its own thread; the second
-/// pass is the retry for a worker that was not up on the first.
-pub(crate) fn seed_open_profile(shared: &Shared, profile_id: &str) {
-    let prepared = locked(shared).ok().and_then(|inner| {
-        let profile = inner
-            .stored
-            .as_ref()?
-            .profiles
-            .iter()
-            .find(|profile| profile.id == profile_id)?;
-        // Seed to the saved Gateway address even without a close-safety binding origin;
-        // the binding gates close controls, not the connection.
-        Some((
-            profile.pid?,
-            profile
-                .binding_origin
-                .clone()
-                .or_else(|| gateway_origin(&shared.app))?,
-            [
-                ("image", profile.image_worker_id.clone()),
-                ("video", profile.video_worker_id.clone()),
-                ("audio", profile.audio_worker_id.clone()),
-            ],
-        ))
-    });
-    let Some((pid, origin, bindings)) = prepared else { return };
-    let machine = super::pairing::read_endpoint()
-        .ok()
-        .flatten()
-        .map(|endpoint| endpoint.machine_id)
-        .unwrap_or_default();
-    let mut note = String::new();
-    for attempt in 0..2 {
-        if attempt == 1 {
-            std::thread::sleep(std::time::Duration::from_millis(1500));
-        }
-        match seed_open_profile_once(shared, pid, &origin, &bindings, &machine) {
-            Ok((lines, readiness)) => {
-                if lines.iter().all(|(ok, _)| *ok) {
-                    let line = match readiness {
-                        Some(reason) => format!("connection verified in the browser · {reason}"),
-                        None => "connection verified in the browser".to_string(),
-                    };
-                    lifecycle_log(shared, &format!("seed {profile_id}: {line}"));
-                    record_seeding(shared, profile_id, &line);
-                    return;
-                }
-                note = lines.into_iter().map(|(_, line)| line).collect::<Vec<_>>().join(" · ");
-            }
-            Err(reason) => note = reason,
-        }
-    }
-    if !note.is_empty() {
-        lifecycle_log(shared, &format!("seed {profile_id}: {note}"));
-        record_seeding(shared, profile_id, &note);
-    }
-}
-
-fn seed_open_profile_once(
-    shared: &Shared,
-    pid: u32,
-    origin: &str,
-    bindings: &[(&str, Option<String>)],
-    machine: &str,
-) -> Result<(Vec<(bool, String)>, Option<String>), String> {
-    let lease = shared
-        .children
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .remove(&pid);
-    let Some(mut lease) = lease else {
-        return Err("not seeded — Relay no longer controls this browser; open it again".into());
-    };
-    let result = seed_through_lease(&mut lease, origin, bindings, machine);
-    shared
-        .children
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .insert(pid, lease);
-    result
-}
-
-fn seed_through_lease(
-    lease: &mut SpawnLease,
-    origin: &str,
-    bindings: &[(&str, Option<String>)],
-    machine: &str,
-) -> Result<(Vec<(bool, String)>, Option<String>), String> {
-    let Some(devtools) = lease.devtools.as_mut() else {
-        return Err("not seeded — Relay cannot control this browser's extensions; open it again".into());
-    };
-    let extensions = devtools.extensions()?;
-    let mut lines = Vec::new();
-    let mut first_id: Option<String> = None;
-    for (kind, bound) in bindings {
-        let Some(bound) = bound.as_deref().filter(|value| !value.is_empty()) else { continue };
-        let extension_id = extensions.iter().find_map(|extension| {
-            let path = extension.get("path").and_then(serde_json::Value::as_str)?;
-            if super::seeding::kind_for_dir(std::path::Path::new(path)) != Some(*kind) {
-                return None;
-            }
-            extension.get("id").and_then(serde_json::Value::as_str).map(str::to_string)
-        });
-        match extension_id {
-            Some(id) => {
-                if first_id.is_none() {
-                    first_id = Some(id.clone());
-                }
-                lines.push(super::seeding::seed_and_verify(devtools, kind, &id, Some(bound), origin, machine));
-            }
-            None => lines.push((false, format!("{kind}: not loaded in this browser"))),
-        }
-    }
-    if lines.is_empty() {
-        return Err("not seeded — no worker id is bound to this account".into());
-    }
-    // The extension publishes one readiness object; Relay shows its reason rather than
-    // inventing a status of its own.
-    let readiness = first_id.and_then(|id| {
-        let items = devtools
-            .get_storage_items(&id, "local", Some(vec!["gatewayReadiness".into()]))
-            .ok()?;
-        let value = items.get("gatewayReadiness").cloned().unwrap_or(serde_json::Value::Null);
-        let value = match value {
-            serde_json::Value::String(text) => serde_json::from_str(&text).ok()?,
-            other => other,
-        };
-        if value.get("ready").and_then(serde_json::Value::as_bool) == Some(false) {
-            value.get("reason").and_then(serde_json::Value::as_str).map(str::to_string)
-        } else {
-            None
-        }
-    });
-    Ok((lines, readiness))
-}
-
 /// The first worker id bound for a kind across saved accounts, for automatic pairing.
 pub(crate) fn first_bound_worker_id(app: &tauri::AppHandle, kind: &str) -> Option<String> {
     use tauri::Manager;
@@ -1910,15 +1790,15 @@ pub(crate) fn first_bound_worker_id(app: &tauri::AppHandle, kind: &str) -> Optio
     })
 }
 
-/// What Chrome itself reports as loaded in each browser Relay opened. Read from the retained
-/// control pipe, so it is Chrome's registry, not Relay's intention.
+/// What Chrome registered for each open profile when Relay last prepared it. Preparation-time
+/// truth: the browsing browser is ordinary Chrome and has no control pipe to ask live.
 #[tauri::command]
 pub(crate) fn manager_loaded_extensions(
     window: WebviewWindow,
     manager: State<'_, BrowserManager>,
 ) -> Result<Vec<BrowserExtensions>, String> {
     super::local_only(&window)?;
-    let running: Vec<(u32, String, Option<u32>)> = {
+    let running: Vec<(String, u32, String)> = {
         let guard = locked(&manager.shared)?;
         guard
             .stored
@@ -1928,38 +1808,24 @@ pub(crate) fn manager_loaded_extensions(
                     .profiles
                     .iter()
                     .filter(|profile| profile.pid.is_some())
-                    .map(|profile| (profile.number, profile.label.clone(), profile.pid))
+                    .map(|profile| (profile.id.clone(), profile.number, profile.label.clone()))
                     .collect()
             })
             .unwrap_or_default()
     };
-    let mut rows = Vec::new();
-    let mut children = manager
+    let prepared = manager
         .shared
-        .children
+        .prepared
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    for (number, label, pid) in running {
-        let Some(pid) = pid else { continue };
-        let Some(lease) = children.get_mut(&pid) else { continue };
-        let Some(devtools) = lease.devtools.as_mut() else { continue };
-        let extensions = devtools
-            .extensions()
-            .map_err(|error| format!("{label}: {error}"))?
-            .into_iter()
-            .filter_map(|value| {
-                Some(LoadedExtension {
-                    id: value.get("id")?.as_str()?.to_string(),
-                    name: value.get("name")?.as_str()?.to_string(),
-                    version: value.get("version")?.as_str()?.to_string(),
-                    path: value.get("path")?.as_str()?.to_string(),
-                    enabled: value.get("enabled").and_then(|enabled| enabled.as_bool()).unwrap_or(false),
-                })
-            })
-            .collect();
-        rows.push(BrowserExtensions { number, label, extensions });
-    }
-    Ok(rows)
+    Ok(running
+        .into_iter()
+        .map(|(id, number, label)| BrowserExtensions {
+            number,
+            label,
+            extensions: prepared.get(&id).cloned().unwrap_or_default(),
+        })
+        .collect())
 }
 
 #[tauri::command]
@@ -2062,12 +1928,43 @@ pub(crate) fn manager_open_profiles(
         }
     }
     let snapshot = finish(&manager.shared)?;
-    // Every open re-seeds and reads the connection back; a browser that was already
-    // resident gets the same check, so "Open" is the one action that connects it.
-    for (profile, _) in &opened {
-        let shared = manager.shared.clone();
-        let id = profile.id.clone();
-        std::thread::spawn(move || seed_open_profile(&shared, &id));
+    // Seeding happens when a profile is prepared, before its browser starts. A browser that was
+    // already resident keeps the connection it was prepared with: say so instead of implying it
+    // picked up a token saved since.
+    {
+        let (directories, _) = super::extensions::loadable_extensions(&manager.shared.app);
+        let machine = super::pairing::read_endpoint()
+            .ok()
+            .flatten()
+            .map(|endpoint| endpoint.machine_id)
+            .unwrap_or_default();
+        if let (Some(origin), false) = (gateway_origin(&manager.shared.app), directories.is_empty()) {
+            let fingerprint = prepared_fingerprint(&directories, &origin, &machine);
+            let stale: Vec<String> = {
+                let inner = locked(&manager.shared)?;
+                opened
+                    .iter()
+                    .filter(|(_, resident)| *resident)
+                    .filter(|(profile, _)| {
+                        inner
+                            .stored
+                            .as_ref()
+                            .and_then(|stored| stored.profiles.iter().find(|stored| stored.id == profile.id))
+                            .and_then(|stored| stored.prepared.clone())
+                            .as_deref()
+                            != Some(fingerprint.as_str())
+                    })
+                    .map(|(profile, _)| profile.id.clone())
+                    .collect()
+            };
+            for id in stale {
+                record_seeding(
+                    &manager.shared,
+                    &id,
+                    "the saved worker connection or extension version changed; close and open this account to apply it",
+                );
+            }
+        }
     }
     // Opening never authorizes jobs. A profile that was already resident is activated by pid,
     // which brings its own windows forward and cannot resume paused or held work.
@@ -2156,11 +2053,7 @@ pub(crate) fn manager_show_profiles(
             inner.errors.insert(id, reason);
         }
     }
-    // Focusing an open browser is an open: re-seed and read the connection back.
-    for id in shown {
-        let shared = manager.shared.clone();
-        std::thread::spawn(move || seed_open_profile(&shared, &id));
-    }
+    // A resident browser keeps the connection it was prepared with; nothing to re-seed live.
     build_snapshot(&manager.shared)
 }
 
@@ -2827,13 +2720,8 @@ fn reconcile(shared: &Shared) -> Result<(), String> {
                             .unwrap_or_else(|| "Chrome is still closing.".into());
                         errors.insert(profile.id.clone(), reason);
                     }
-                    CloseStep::Term => match {
-                        if age < 2.0 && close_browser_via_lease(shared, pid) {
-                            Ok(())
-                        } else {
-                            terminate(pid)
-                        }
-                    } {
+                    // The browsing browser has no control pipe; SIGTERM is its normal clean close.
+                    CloseStep::Term => match terminate(pid) {
                         Ok(()) => {
                             errors.insert(
                                 profile.id.clone(),
@@ -3115,28 +3003,6 @@ fn signal_process(pid: u32, signal: libc::c_int) -> bool {
         let _ = signal;
         false
     }
-}
-
-/// Asks Chrome to close itself over its own pipe. The lease is held only for the call, so
-/// no state lock waits on Chrome.
-fn close_browser_via_lease(shared: &Shared, pid: u32) -> bool {
-    let lease = shared
-        .children
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .remove(&pid);
-    let Some(mut lease) = lease else { return false };
-    let ok = lease
-        .devtools
-        .as_mut()
-        .map(|devtools| devtools.close_browser().is_ok())
-        .unwrap_or(false);
-    shared
-        .children
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .insert(pid, lease);
-    ok
 }
 
 fn terminate(pid: u32) -> Result<(), String> {
@@ -3430,33 +3296,61 @@ fn forget_process(profile: &mut StoredProfile) {
 fn launch(shared: &Shared, profile: &mut StoredProfile, chrome: &Path) -> Result<(Vec<String>, Vec<String>), String> {
     let directory = profile_dir(shared, &profile.id)?;
     let (extension_directories, mut problems) = super::extensions::loadable_extensions(&shared.app);
-    let mut command = Command::new(chrome);
-    command.arg(user_data_arg(&directory));
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        // Its own group: helpers live with the browser, and Relay signals only this pid's group.
-        command.process_group(0);
-    }
-    let mut devtools = None;
+    let mut seeding = Vec::new();
     if !extension_directories.is_empty() {
-        match super::devtools::attach(&mut command) {
-            Ok(attached) => devtools = Some(attached),
-            Err(error) => problems.push(error),
+        // The browser the owner uses is ordinary Chrome. Installing and seeding its extensions
+        // needs Chrome's control pipe, so that happens in a separate windowless preparation run,
+        // only when the installed payload or the saved connection has changed.
+        let origin = profile
+            .binding_origin
+            .clone()
+            .or_else(|| gateway_origin(&shared.app));
+        let machine = super::pairing::read_endpoint()
+            .ok()
+            .flatten()
+            .map(|endpoint| endpoint.machine_id)
+            .unwrap_or_default();
+        match origin {
+            Some(origin) => {
+                let fingerprint = prepared_fingerprint(&extension_directories, &origin, &machine);
+                if profile.prepared.as_deref() != Some(fingerprint.as_str()) {
+                    match prepare_profile(chrome, profile, &directory, &origin, &machine, &extension_directories) {
+                        Ok((prepare_problems, lines, loaded)) => {
+                            profile.prepared = Some(fingerprint);
+                            profile.prepared_extensions = loaded.clone();
+                            problems.extend(prepare_problems);
+                            seeding.extend(lines);
+                            shared
+                                .prepared
+                                .lock()
+                                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                                .insert(profile.id.clone(), loaded);
+                        }
+                        Err(error) => {
+                            // Never claim a preparation that did not happen; the browser still
+                            // opens so the owner can sign in and see the reason on its row.
+                            profile.prepared = None;
+                            problems.push(error);
+                        }
+                    }
+                } else {
+                    seeding.push("extensions ready".to_string());
+                    shared
+                        .prepared
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner())
+                        .insert(profile.id.clone(), profile.prepared_extensions.clone());
+                }
+            }
+            None => problems.push("extensions were not prepared — Relay has no Gateway address yet".to_string()),
         }
     }
+    let mut command = Command::new(chrome);
+    command.arg(user_data_arg(&directory));
+    own_process_group(&mut command);
     let child = command
         .spawn()
         .map_err(|_| "Could not start Google Chrome for this profile.".to_string())?;
-    // Loading is done here; seeding runs on the post-open thread so no state lock
-    // waits on Chrome's storage API (see seed_open_profile).
-    let mut seeding = Vec::new();
-    let mut problems = problems;
-    if let Some(attached) = devtools.as_mut() {
-        attached.spawned();
-        let (load_problems, _loaded) = attached.load_unpacked(&extension_directories);
-        problems.extend(load_problems);
-    }
     let pid = child.id();
     let binary = chrome.to_string_lossy().into_owned();
     profile.pid = Some(pid);
@@ -3468,16 +3362,117 @@ fn launch(shared: &Shared, profile: &mut StoredProfile, chrome: &Path) -> Result
             .children
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        children.insert(
-            pid,
-            SpawnLease {
-                child,
-                devtools,
-            },
-        );
+        children.insert(pid, SpawnLease { child });
     }
     profile.pid_started = capture_identity(shared, pid, &binary);
     Ok((problems, seeding))
+}
+
+/// Its own group: helpers live with the browser, and Relay signals only this pid's group.
+fn own_process_group(command: &mut Command) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
+}
+
+/// What preparation would install and seed today. A change here re-prepares the profile; nothing
+/// else does.
+fn prepared_fingerprint(directories: &[PathBuf], origin: &str, machine: &str) -> String {
+    let mut hasher = Sha256::new();
+    let mut paths: Vec<&PathBuf> = directories.iter().collect();
+    paths.sort();
+    for path in paths {
+        hasher.update(path.to_string_lossy().as_bytes());
+        hasher.update(b"\n");
+    }
+    hasher.update(origin.as_bytes());
+    hasher.update(b"\n");
+    hasher.update(machine.as_bytes());
+    hasher.update(b"\n");
+    hasher.update(super::seeding::credentials_digest().as_bytes());
+    format!("{:x}", hasher.finalize())
+}
+
+/// One windowless Chrome on the same profile: install/update the unpacked extensions, write each
+/// bound connection through the extension's own worker, read it back, read Chrome's registry, and
+/// exit. This process never shows a window and never loads a web page.
+fn prepare_profile(
+    chrome: &Path,
+    profile: &StoredProfile,
+    directory: &Path,
+    origin: &str,
+    machine: &str,
+    extension_directories: &[PathBuf],
+) -> Result<(Vec<String>, Vec<String>, Vec<LoadedExtension>), String> {
+    let mut command = Command::new(chrome);
+    command.arg(user_data_arg(directory));
+    command.arg("--no-first-run");
+    command.arg("--no-default-browser-check");
+    command.arg("--headless=new");
+    command.arg("--disable-gpu");
+    own_process_group(&mut command);
+    let mut devtools = super::devtools::attach(&mut command)?;
+    let mut child = command
+        .spawn()
+        .map_err(|_| "Could not start Relay's extension preparation.".to_string())?;
+    devtools.spawned();
+    let outcome = (|| -> Result<(Vec<String>, Vec<String>, Vec<LoadedExtension>), String> {
+        let (mut problems, loaded) = devtools.load_unpacked(extension_directories);
+        let registered = devtools
+            .extensions()
+            .unwrap_or_default()
+            .iter()
+            .filter_map(loaded_from_registry)
+            .collect();
+        let mut lines = Vec::new();
+        for (kind, bound) in [
+            ("image", profile.image_worker_id.as_deref()),
+            ("video", profile.video_worker_id.as_deref()),
+            ("audio", profile.audio_worker_id.as_deref()),
+        ] {
+            let Some(bound) = bound.filter(|value| !value.is_empty()) else { continue };
+            let Some((_, extension_id)) = loaded
+                .iter()
+                .find(|(folder, _)| super::seeding::kind_for_dir(folder) == Some(kind))
+            else {
+                problems.push(format!("{kind}: not loaded in this browser"));
+                continue;
+            };
+            let (seeded, line, readiness) =
+                super::seeding::seed_via_worker(&mut devtools, kind, extension_id, Some(bound), origin, machine);
+            if !seeded {
+                problems.push(line.clone());
+            }
+            lines.push(match readiness {
+                Some(reason) => format!("{line} · {reason}"),
+                None => line,
+            });
+        }
+        Ok((problems, lines, registered))
+    })();
+    // A clean shutdown where Chrome answers; a bound kill otherwise, so preparation cannot hang.
+    let _ = devtools.close_browser();
+    for _ in 0..30 {
+        if child.try_wait().is_ok_and(|status| status.is_some()) {
+            break;
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    outcome
+}
+
+fn loaded_from_registry(value: &serde_json::Value) -> Option<LoadedExtension> {
+    Some(LoadedExtension {
+        id: value.get("id")?.as_str()?.to_string(),
+        name: value.get("name")?.as_str()?.to_string(),
+        version: value.get("version")?.as_str()?.to_string(),
+        path: value.get("path")?.as_str()?.to_string(),
+        enabled: value.get("enabled").and_then(|enabled| enabled.as_bool()).unwrap_or(false),
+    })
 }
 
 /// Exact start time of the retained spawn, confirmed by the live Child and our binary. A failed
@@ -3631,6 +3626,8 @@ fn append_profile(stored: &mut Stored, raw_label: &str) -> Result<String, String
         close_pending: false,
         close_requested_at: None,
         open_failures: 0,
+        prepared: None,
+        prepared_extensions: Vec::new(),
     });
     Ok(id)
 }
@@ -3799,6 +3796,27 @@ fn validate_state(stored: &Stored) -> Result<(), String> {
                 "A saved browser process identifier is invalid; the file was not changed.".into(),
             );
         }
+        if profile
+            .prepared
+            .as_deref()
+            .is_some_and(|value| value.len() != 64 || !value.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        {
+            return Err(
+                "A saved extension-preparation fingerprint is invalid; the file was not changed.".into(),
+            );
+        }
+        if profile.prepared_extensions.len() > 16
+            || profile.prepared_extensions.iter().any(|entry| {
+                entry.id.len() > 64
+                    || entry.name.len() > 200
+                    || entry.version.len() > 32
+                    || entry.path.len() > 4096
+            })
+        {
+            return Err(
+                "Saved extension registry data is invalid; the file was not changed.".into(),
+            );
+        }
     }
     if stored.next_number == 0 || stored.next_number <= highest {
         return Err("Saved browser profile numbering is invalid; the file was not changed.".into());
@@ -3904,6 +3922,8 @@ mod tests {
             close_pending: false,
             close_requested_at: None,
             open_failures: 0,
+            prepared: None,
+            prepared_extensions: Vec::new(),
         }
     }
 
