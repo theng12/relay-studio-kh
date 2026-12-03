@@ -123,7 +123,7 @@
       "id": "image",
       "name": "Image generator",
       "version": "0.50.38",
-      "source_commit": "13c0cb84aba5c85f0dafaa593a6039b3bd9641a3",
+      "source_commit": "61333d288f5def817655567fa825177954f0700f",
       "accepted": true,
       "manifest_sha256": "bb4130c318039a8764497331ae032bdaf230fb9d1c8c9c33667b350742b105c8",
       "files": [
@@ -137,7 +137,7 @@
         },
         {
           "path": "src/background.js",
-          "sha256": "4b3ae3b2ab29a725327b5505485b8a3f19f5afa417fa6bb8a10727d6305fc474"
+          "sha256": "3ef552c89314c66491b0e19835e66c3a15e5333067d00a4a3521c6867d5af539"
         },
         {
           "path": "src/content/aistudio-main.js",
