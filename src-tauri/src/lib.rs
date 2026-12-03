@@ -619,6 +619,117 @@ async fn gateway_health(window: WebviewWindow, app: tauri::AppHandle) -> Result<
         origin: Some(address.clone()),
     })
 }
+/// One worker row's live check. It asks Gateway's health route with the saved token and says what
+/// came back; it never mints, claims, spends or stores anything.
+#[derive(Serialize)]
+struct WorkerCheck {
+    kind: String,
+    /// verified | no-token | unreadable | unreachable | refused | mismatch | error
+    state: &'static str,
+    note: String,
+}
+
+const WORKER_CHECK_BODY_LIMIT: usize = 64 * 1024;
+
+#[tauri::command]
+async fn test_extension_worker(
+    window: WebviewWindow,
+    app: tauri::AppHandle,
+    kind: String,
+) -> Result<WorkerCheck, String> {
+    local_only(&window)?;
+    if !["image", "video", "audio"].contains(&kind.as_str()) {
+        return Err("Unknown extension kind.".into());
+    }
+    let Some((worker_id, token)) = crate::seeding::stored(&kind) else {
+        return Ok(WorkerCheck {
+            kind,
+            state: "no-token",
+            note: "No worker token saved yet — paste the id and token Gateway showed when it paired this worker.".into(),
+        });
+    };
+    let address = current(&app)?
+        .gateway_url
+        .ok_or("Save a Gateway address first.")?;
+    let mut url = Url::parse(&address).map_err(|_| "Saved Gateway address is invalid.")?;
+    url.set_path("/api/workers/health");
+    let client = app.state::<NativeState>().client.clone();
+    let mut response = match client
+        .get(url)
+        .header(reqwest::header::AUTHORIZATION, format!("Bearer {token}"))
+        .send()
+        .await
+    {
+        Ok(response) => response,
+        Err(_) => {
+            return Ok(WorkerCheck {
+                kind,
+                state: "unreachable",
+                note: format!("Gateway did not answer at {address}. Check the address and that Gateway is running."),
+            })
+        }
+    };
+    let status = response.status();
+    if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
+        return Ok(WorkerCheck {
+            kind,
+            state: "refused",
+            note: format!(
+                "Gateway refused this worker token (HTTP {}). Mint a new one for worker {worker_id}, or check the worker still exists.",
+                status.as_u16()
+            ),
+        });
+    }
+    if !status.is_success() {
+        return Ok(WorkerCheck {
+            kind,
+            state: "error",
+            note: format!("Gateway answered HTTP {} for this worker.", status.as_u16()),
+        });
+    }
+    let mut body = Vec::new();
+    while let Ok(Some(chunk)) = response.chunk().await {
+        if body.len() + chunk.len() > WORKER_CHECK_BODY_LIMIT {
+            return Ok(WorkerCheck {
+                kind,
+                state: "error",
+                note: "Gateway's health reply was too large to read safely.".into(),
+            });
+        }
+        body.extend_from_slice(&chunk);
+    }
+    let (state, note) = classify_worker_health(&String::from_utf8_lossy(&body), &worker_id, &kind);
+    Ok(WorkerCheck { kind, state, note })
+}
+
+/// Gateway's health reply says who answered; any disagreement is named, never smoothed over.
+fn classify_worker_health(body: &str, saved_id: &str, kind: &str) -> (&'static str, String) {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(body) else {
+        return ("error", "Gateway's health reply was not readable JSON.".into());
+    };
+    if value.get("ok").and_then(serde_json::Value::as_bool) != Some(true) {
+        return ("error", "Gateway answered, but did not report this worker healthy.".into());
+    }
+    let answered_id = value.get("workerId").and_then(serde_json::Value::as_str).unwrap_or_default();
+    let answered_kind = value.get("kind").and_then(serde_json::Value::as_str).unwrap_or_default();
+    if answered_id != saved_id {
+        return (
+            "mismatch",
+            format!("This token belongs to worker {answered_id}, not the saved {saved_id}. Save the matching id or mint a new token."),
+        );
+    }
+    if answered_kind != kind {
+        return (
+            "mismatch",
+            format!("This token is for {answered_kind} work, not {kind}."),
+        );
+    }
+    (
+        "verified",
+        format!("Verified — Gateway answered as worker {answered_id} ({answered_kind})."),
+    )
+}
+
 #[tauri::command]
 fn quit_app(window: WebviewWindow, app: tauri::AppHandle) -> Result<(), String> {
     local_only(&window)?;
@@ -647,7 +758,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| { report_second_launch(app); }))
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, None))
-        .invoke_handler(tauri::generate_handler![get_settings, save_settings, open_gateway, open_support_link, open_launcher, pairing::pairing_status, pairing::pairing_refresh, gateway_health, quit_app, data_folder, open_data_folder, extensions::get_extension_setup, extensions::open_extension_settings, extensions::prepare_extension, extensions::set_extension_enabled, seeding::extension_worker_status, seeding::save_extension_worker, seeding::clear_extension_worker, extensions::show_extension_folder, manager_gateway::manager_read_gateway, manager_gateway::manager_control_gateway, manager_gateway::manager_paired_gateway, browser_manager::manager_pair_gateway, browser_manager::manager_clear_gateway, browser_manager::manager_snapshot, browser_manager::manager_loaded_extensions, browser_manager::manager_add_profiles, browser_manager::manager_update_profile, browser_manager::manager_delete_profile, browser_manager::manager_open_profiles, browser_manager::manager_show_profiles, browser_manager::manager_close_profiles, browser_manager::manager_force_close_profiles, browser_manager::manager_save_settings, maintenance::maintenance_hold, maintenance::maintenance_release])
+        .invoke_handler(tauri::generate_handler![get_settings, save_settings, open_gateway, open_support_link, open_launcher, pairing::pairing_status, pairing::pairing_refresh, gateway_health, test_extension_worker, quit_app, data_folder, open_data_folder, extensions::get_extension_setup, extensions::open_extension_settings, extensions::prepare_extension, extensions::set_extension_enabled, seeding::extension_worker_status, seeding::save_extension_worker, seeding::clear_extension_worker, extensions::show_extension_folder, manager_gateway::manager_read_gateway, manager_gateway::manager_control_gateway, manager_gateway::manager_paired_gateway, browser_manager::manager_pair_gateway, browser_manager::manager_clear_gateway, browser_manager::manager_snapshot, browser_manager::manager_loaded_extensions, browser_manager::manager_add_profiles, browser_manager::manager_update_profile, browser_manager::manager_delete_profile, browser_manager::manager_open_profiles, browser_manager::manager_show_profiles, browser_manager::manager_close_profiles, browser_manager::manager_force_close_profiles, browser_manager::manager_save_settings, maintenance::maintenance_hold, maintenance::maintenance_release])
         .setup(|app| {
             app.manage(browser_manager::init(app.handle())?);
             maintenance::start_http_listener(app.handle());
@@ -804,6 +915,24 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_worker_check_names_who_answered_or_what_is_wrong() {
+        assert_eq!(
+            classify_worker_health(r#"{"ok":true,"kind":"video","workerId":"video-1"}"#, "video-1", "video").0,
+            "verified"
+        );
+        assert_eq!(
+            classify_worker_health(r#"{"ok":true,"kind":"video","workerId":"video-2"}"#, "video-1", "video").0,
+            "mismatch"
+        );
+        assert_eq!(
+            classify_worker_health(r#"{"ok":true,"kind":"image","workerId":"video-1"}"#, "video-1", "video").0,
+            "mismatch"
+        );
+        assert_eq!(classify_worker_health(r#"{"ok":false}"#, "video-1", "video").0, "error");
+        assert_eq!(classify_worker_health("not json", "video-1", "video").0, "error");
+    }
 
     #[test]
     fn a_stored_default_reads_as_system_and_only_three_values_are_accepted() {

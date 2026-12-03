@@ -3,6 +3,7 @@
 ## 0.3.42 — 2026-12-03
 - Relay's Chrome now starts as an ordinary browser, so Google sign-in works again: no debugging flags and no control pipe on any browser you use. Relay still installs its extensions and gives them their Gateway connection, in a short hidden preparation run that never shows a window and happens only when an extension version or saved connection changes.
 - An account row now says when a saved worker connection will take effect (on its next open), and the extensions page's "Check extensions in open browsers" reports what was installed when each account was prepared instead of claiming a live read.
+- Each worker row on the Gateway page now has **Test connection**: it asks Gateway with the saved token and says whether Gateway answered as that worker, refused the token, is unreachable, or answered for a different worker. A saved row reads "not verified yet" until a check passes, and the page explains what to do when Gateway lists no workers to pair.
 - Nothing else about how Relay works changes: results still reach Gateway the same way, and pacing is unchanged.
 
 ## 0.3.41 — 2026-11-25

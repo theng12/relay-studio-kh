@@ -84,3 +84,18 @@ test('the browser the owner signs in with is ordinary Chrome, with no debugging 
   assert.match(launch, /user_data_arg/, 'it still uses the account’s own profile folder');
   assert.match(manager, /prepare_profile/, 'installing and seeding happen in a separate preparation run');
 });
+
+test('a worker row can be tested, says saved-vs-verified, and never sits empty without a reason', async () => {
+  const app = await load('../desktop/app.mjs');
+  const html = await load('../desktop/index.html');
+  const native = await load('../src-tauri/src/lib.rs');
+  assert.match(app, /Test connection/, 'each row offers a live check');
+  assert.match(app, /test_extension_worker/, 'the check asks the saved worker health route');
+  assert.match(app, /not verified yet/, 'a saved token that has not been checked says so');
+  assert.match(native, /Verified — Gateway answered as worker/, 'a passing check names the worker that answered');
+  assert.match(native, /classify_worker_health/, 'a reply from the wrong worker is named, not smoothed over');
+  assert.match(native, /Gateway refused this worker token/, 'a refused token says what to do');
+  assert.match(native, /Gateway did not answer/, 'an unreachable Gateway is named');
+  assert.match(html, /worker switch/, 'an empty Workers list is explained, not left blank');
+  assert.match(html, /Verified — Gateway answered as worker/, 'the page says what a working row looks like');
+});

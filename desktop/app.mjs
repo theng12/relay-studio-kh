@@ -164,6 +164,17 @@ $('image-price').addEventListener('change', async () => {
 });
 
 const WORKER_KINDS = { image: 'Image', video: 'Video', audio: 'Audio' };
+// The last live check per kind, kept for this session only: saving or removing a token clears it.
+const workerChecks = {};
+const CHECK_STATE_CLASS = { verified: 'ok', unreachable: 'bad', refused: 'bad', mismatch: 'bad', error: 'bad', 'no-token': 'off' };
+function workerStateText(row) {
+  const check = workerChecks[row.kind];
+  if (row.unreadable) return 'The saved worker token could not be read — save it again';
+  if (!row.has_token) return 'No worker token saved — paste the id and token Gateway showed once';
+  if (check?.state === 'verified') return check.note;
+  if (check) return check.note;
+  return `Saved for worker ${row.worker_id} — not verified yet. Press Test connection.`;
+}
 async function loadWorkerCredentials() {
   const list = $('extension-workers');
   if (!list) return;
@@ -176,10 +187,9 @@ async function loadWorkerCredentials() {
       const title = document.createElement('strong');
       title.textContent = WORKER_KINDS[row.kind] || row.kind;
       const state = document.createElement('span');
-      state.className = `state ${row.unreadable ? 'bad' : row.has_token ? 'ok' : 'off'}`;
-      state.textContent = row.unreadable
-        ? 'The saved worker token could not be read — save it again'
-        : row.has_token ? `Saved for worker ${row.worker_id}` : 'No worker token saved';
+      const checkClass = workerChecks[row.kind] ? CHECK_STATE_CLASS[workerChecks[row.kind].state] || 'bad' : null;
+      state.className = `state ${row.unreadable ? 'bad' : checkClass || 'off'}`;
+      state.textContent = workerStateText(row);
       const worker = document.createElement('input');
       worker.type = 'text';
       worker.autocomplete = 'off';
@@ -210,10 +220,24 @@ async function loadWorkerCredentials() {
         try {
           await invoke('save_extension_worker', { kind: row.kind, workerId: worker.value.trim(), token: token.value });
           token.value = '';
+          delete workerChecks[row.kind];
           $('extension-workers-state').textContent = `${title.textContent} worker saved in Relay's data folder. The token is never shown again.`;
           await loadWorkerCredentials();
         } catch (error) { $('extension-workers-state').textContent = String(error); }
         finally { save.disabled = false; }
+      });
+      const test = document.createElement('button');
+      test.type = 'button';
+      test.className = 'ghost';
+      test.textContent = 'Test connection';
+      test.addEventListener('click', async () => {
+        test.disabled = true;
+        try {
+          const result = await invoke('test_extension_worker', { kind: row.kind });
+          workerChecks[row.kind] = result;
+          $('extension-workers-state').textContent = result.note;
+          await loadWorkerCredentials();
+        } catch (error) { $('extension-workers-state').textContent = String(error); test.disabled = false; }
       });
       const clear = document.createElement('button');
       clear.type = 'button';
@@ -222,11 +246,12 @@ async function loadWorkerCredentials() {
       clear.addEventListener('click', async () => {
         try {
           await invoke('clear_extension_worker', { kind: row.kind });
+          delete workerChecks[row.kind];
           $('extension-workers-state').textContent = `${title.textContent} worker token removed.`;
           await loadWorkerCredentials();
         } catch (error) { $('extension-workers-state').textContent = String(error); }
       });
-      wrap.append(title, state, worker, token, reveal, save, clear);
+      wrap.append(title, state, worker, token, reveal, save, test, clear);
       list.append(wrap);
     }
   } catch { $('extension-workers-state').textContent = 'Worker credentials could not be read. Save them again below.'; }
