@@ -2545,10 +2545,10 @@ fn admit_pass(
                             seeding_rows.insert(id.clone(), seeding.join(" · "));
                         }
                         if let Some(first) = problems.first() {
-                            log(&format!("extensions not loaded for profile {id}: {}", problems.join("; ")));
+                            log(&format!("extensions not prepared for profile {id}: {}", problems.join("; ")));
                             errors.insert(
                                 id.clone(),
-                                format!("Chrome opened, but an extension did not load: {first}"),
+                                format!("Chrome opened, but its extensions were not fully prepared: {first}"),
                             );
                         }
                         last_admitted = Some(profiles[index].number);
