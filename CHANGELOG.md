@@ -1,5 +1,10 @@
 # What's New
 
+## 0.3.43 — 2026-12-05
+- Bundled `story-studio-extension` `1.2.1`: adds **Show / Copy** token recovery, a standalone **Test connection** button, `Not paired` / `Token saved · not verified` / `Connected` badge states, and plain-English Gateway pairing hints inside the side panel.
+- Added **Remove** for revoked/unpaired worker rows on Relay's Gateway view (`POST /admin/api/extension-workers/{id}/remove`).
+- Locked in Relay's Two-Mode Chrome launch (**Sign in (no flags)** vs **Open** worker pipe, explicitly zero `--enable-automation` or `--remote-debugging-port`) with Rust unit tests and updated contract/acceptance docs.
+
 ## 0.3.42 — 2026-12-04
 - Relay now has two honest Chrome launch modes: **Open** (worker mode) keeps Chrome’s control pipe and `--enable-unsafe-extension-debugging` attached so Chrome 158 retains and seeds the bundled Story Studio extension for worker jobs, while **⋯ → Sign in (no flags)** starts that profile’s Chrome with zero debugging flags, no control pipe, and no extensions so Google Sign-In works cleanly without "This browser or app may not be secure" (sign in, close it, then click **Open**).
 - Unified Story Studio (`kind="all"`) worker bindings (`Unified worker ID`) now pair automatically across multiple profiles, store tokens per worker ID without overwriting each other, and validate/pace without requiring separate legacy image and video worker IDs.
