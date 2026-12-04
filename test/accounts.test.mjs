@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import {
   activityTier, closableIds, connectionTier, createLabelAutosave, creditsLine, creditsView, gatewaySpend, LABEL_AUTOSAVE_MS,
-  labelAutosavePayload, memorySummary, needsAttention, openableIds,
+  labelAutosavePayload, memorySummary, needsAttention, needsSignIn, nextStepFor, openableIds,
   closeAction, connectionStateLabel, pairingStatus, parseLabels, parseRange, processTier, profileUpdatePayload, rowAction, showAction,
   settingsPayload, sortProfiles, timeLabel, toMillis,
 } from '../desktop/accounts.mjs';
@@ -61,14 +61,25 @@ test('bulk open and close exclude uncertain or already settled accounts', () => 
   assert.deepEqual(closableIds(entries, ids), ['id-2', 'id-3', 'id-4', 'id-7']);
 });
 
-test('an open account focuses, a closed one opens, and a pending close never replays', () => {
-  assert.deepEqual(rowAction(profile(1)), { kind: 'open', label: 'Open', disabled: false });
+test('fresh or signed-out profiles prioritize Sign in (no flags), signed-in or opened profiles open directly, and open/closing states behave safely', () => {
+  assert.equal(needsSignIn(profile(1)), true);
+  assert.equal(needsSignIn(profile(1, { signin_opened: true })), false);
+  assert.equal(needsSignIn(profile(1, { gateway: { sign_in: 'signed_in' } })), false);
+  assert.equal(needsSignIn(profile(1, { gateway: { account_id: 'acct-1' } })), false);
+  assert.equal(needsSignIn(profile(1, { signin_opened: true, gateway: { sign_in: 'signed_out' } })), true);
+
+  assert.deepEqual(rowAction(profile(1)), { kind: 'signin', label: 'Sign in (no flags)', disabled: false });
+  assert.deepEqual(rowAction(profile(1, { signin_opened: true })), { kind: 'open', label: 'Open', disabled: false });
+  assert.deepEqual(rowAction(profile(1, { signin_opened: true, gateway: { sign_in: 'signed_out' } })), { kind: 'signin', label: 'Sign in (no flags)', disabled: false });
   // Open browsers focus instead of offering a dead Open or a Close-first label.
   assert.deepEqual(rowAction(profile(1, { process_state: 'open' })), { kind: 'focus', label: 'Focus', disabled: false });
   assert.deepEqual(rowAction(profile(1, { process_state: 'opening' })), { kind: 'focus', label: 'Focus', disabled: false });
   assert.deepEqual(rowAction(profile(1, { desired_open: true, process_state: 'queued' })), { kind: 'open', label: 'Open', disabled: false });
   assert.equal(rowAction(profile(1, { close_pending: true })).disabled, true);
   assert.equal(rowAction(profile(1, { process_state: 'closing' })).disabled, true);
+
+  assert.equal(nextStepFor(profile(1)), 'needs sign-in first (no flags)');
+  assert.equal(nextStepFor(profile(1, { signin_opened: true })), 'needs a worker ID');
 });
 
 test('Close is its own visible control: open or queued accounts, never a closed one', () => {

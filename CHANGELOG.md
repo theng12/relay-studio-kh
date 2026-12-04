@@ -1,5 +1,8 @@
 # What's New
 
+## 0.3.44 — 2026-12-05
+- Fresh or signed-out accounts in Relay now show **Sign in (no flags)** as their primary button instead of **Open**, preventing Google Sign-In's "Couldn't sign you in — This browser or app may not be secure" block on first setup (`Open (worker mode)` moves into `⋯` until signed in or opened once in sign-in mode, then switches back to **Open** automatically).
+
 ## 0.3.43 — 2026-12-05
 - Bundled `story-studio-extension` `1.2.1`: adds **Show / Copy** token recovery, a standalone **Test connection** button, `Not paired` / `Token saved · not verified` / `Connected` badge states, and plain-English Gateway pairing hints inside the side panel.
 - Added **Remove** for revoked/unpaired worker rows on Relay's Gateway view (`POST /admin/api/extension-workers/{id}/remove`).

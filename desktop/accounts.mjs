@@ -221,10 +221,20 @@ function installMenuCloser() {
   });
 }
 
+/// True when an account has never been opened in clean sign-in mode or was signed out.
+export function needsSignIn(profile = {}) {
+  const gw = profile.gateway || {};
+  const signIn = value(gw.sign_in);
+  if (signIn === 'signed_out') return true;
+  if (profile.signin_opened || signIn === 'signed_in' || Boolean(value(gw.account_id))) return false;
+  return true;
+}
+
 /// The one next step that finishes pairing or explains a closed browser; null when settled.
 export function nextStepFor(profile = {}) {
   const gatewayFields = profile.gateway || {};
   const seedingNote = String(profile.seeding || '');
+  if (needsSignIn(profile)) return 'needs sign-in first (no flags)';
   if (!value(gatewayFields.unified_worker_id) && !value(gatewayFields.image_worker_id) && !value(gatewayFields.video_worker_id) && !value(gatewayFields.audio_worker_id)) {
     return 'needs a worker ID';
   }
@@ -237,8 +247,10 @@ export function rowAction(profile = {}) {
   const state = value(profile.process_state);
   if (profile.close_pending) return { kind: 'close', label: 'Waiting to close', disabled: true };
   if (state === 'closing') return { kind: 'close', label: 'Closing', disabled: true };
-  // An open browser's primary action is Focus; a closed one always offers Open.
+  // An open browser's primary action is Focus; a fresh or signed-out closed account opens in clean Sign-in mode first.
   if (state === 'open' || state === 'opening') return { kind: 'focus', label: 'Focus', disabled: false };
+  if (profile.desired_open) return { kind: 'open', label: 'Open', disabled: false };
+  if (needsSignIn(profile)) return { kind: 'signin', label: 'Sign in (no flags)', disabled: false };
   return { kind: 'open', label: 'Open', disabled: false };
 }
 
@@ -689,9 +701,11 @@ export function mountAccounts(invoke, { onAlert } = {}) {
       if (!current) return;
       const next = rowAction(current);
       if (next.disabled) return;
-      const command = next.kind === 'open' ? 'manager_open_profiles'
+      const command = next.kind === 'signin' ? 'manager_open_signin_profile'
+        : next.kind === 'open' ? 'manager_open_profiles'
         : next.kind === 'focus' ? 'manager_show_profiles' : 'manager_close_profiles';
-      runCommand(command, { profileIds: [id] }, [id]);
+      const args = next.kind === 'signin' ? { profileId: id } : { profileIds: [id] };
+      runCommand(command, args, [id]);
     };
     row.addEventListener('click', (event) => {
       if (event.target.closest('button, input, label, a, select, textarea')) return;
@@ -755,6 +769,13 @@ export function mountAccounts(invoke, { onAlert } = {}) {
       closeAllMenus();
       runCommand('manager_open_signin_profile', { profileId: id }, [id]);
     });
+    const openWorkerButton = document.createElement('button');
+    openWorkerButton.type = 'button';
+    openWorkerButton.textContent = 'Open (worker mode)';
+    openWorkerButton.addEventListener('click', () => {
+      closeAllMenus();
+      runCommand('manager_open_profiles', { profileIds: [id] }, [id]);
+    });
     const menuTrigger = document.createElement('button');
     menuTrigger.type = 'button';
     menuTrigger.className = 'menu-trigger';
@@ -766,7 +787,7 @@ export function mountAccounts(invoke, { onAlert } = {}) {
     menu.className = 'row-menu';
     menu.setAttribute('role', 'menu');
     menu.hidden = true;
-    menu.append(signInButton, detailsButton, remove);
+    menu.append(signInButton, openWorkerButton, detailsButton, remove);
     menuTrigger.addEventListener('click', (event) => {
       event.stopPropagation();
       const open = menu.hidden;
@@ -865,7 +886,7 @@ export function mountAccounts(invoke, { onAlert } = {}) {
     details.append(dl, form);
 
     li.append(row, message, details);
-    return { li, checkbox, ordinal, label, metaText, processState, connectionState, connectionDetail, activityState, creditsRow, action, close, show, signIn: signInButton, remove, message, nextAction, details, detailsButton, fields, labelInput, labelStatus, unifiedInput, imageInput, videoInput, audioInput, enabledInput };
+    return { li, checkbox, ordinal, label, metaText, processState, connectionState, connectionDetail, activityState, creditsRow, action, close, show, signIn: signInButton, openWorker: openWorkerButton, remove, message, nextAction, details, detailsButton, fields, labelInput, labelStatus, unifiedInput, imageInput, videoInput, audioInput, enabledInput };
   }
 
   function updateRow(refs, profile) {
@@ -911,17 +932,25 @@ export function mountAccounts(invoke, { onAlert } = {}) {
     refs.message.textContent = refusal ? `Delete failed: ${refusal}` : '';
     refs.message.hidden = !refusal;
     const isLive = Boolean(profile.close_pending) || LIVE_STATES.has(value(profile.process_state));
+    const signInPrimary = action.kind === 'signin';
+    refs.signIn.hidden = signInPrimary;
     refs.signIn.disabled = busy || busyIds.has(profile.id) || !profile.enabled || isLive;
     refs.signIn.title = isLive
       ? 'Close this browser before opening it in sign-in mode (no flags).'
       : !profile.enabled
       ? 'Enable this profile before signing in.'
       : 'Opens Chrome without debugging flags or Relay extensions so Google Sign-In works cleanly.';
+    if (refs.openWorker) {
+      refs.openWorker.hidden = !signInPrimary;
+      refs.openWorker.disabled = busy || busyIds.has(profile.id) || !profile.enabled || isLive;
+    }
     refs.remove.disabled = busy;
     // The row names the one next step that finishes pairing, instead of leaving it to a legend.
     const nextStepReason = nextStepFor(profile);
     let nextStep = null;
-    if (nextStepReason === 'needs a worker ID') nextStep = 'Add a worker ID: ⋯ → Show details.';
+    if (profile.signin_mode) nextStep = 'Sign-in mode active — sign in, close Chrome, then click Open.';
+    else if (nextStepReason === 'needs sign-in first (no flags)') nextStep = 'Sign in first (no flags), then close Chrome and click Open.';
+    else if (nextStepReason === 'needs a worker ID') nextStep = 'Add a worker ID: ⋯ → Show details.';
     else if (nextStepReason === 'needs a worker token in Relay') nextStep = 'Next: open the Gateway page to finish pairing.';
     else if (nextStepReason === 'needs its worker token saved again') nextStep = 'Next: save this worker token again on the Gateway page.';
     else if (!profile.desired_open && !LIVE_STATES.has(value(profile.process_state))) {

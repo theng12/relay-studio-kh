@@ -1301,6 +1301,10 @@ struct StoredProfile {
     /// preparation-time truth after a Relay restart, without a live read.
     #[serde(default)]
     prepared_extensions: Vec<LoadedExtension>,
+    /// True once the user has opened this profile cleanly in Sign-in mode (no debugging flags).
+    /// Guides the UI to show "Sign in (no flags)" as the primary action on fresh profiles.
+    #[serde(default)]
+    signin_opened: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -1406,6 +1410,7 @@ struct ProfileSnapshot {
     error: Option<String>,
     attention: bool,
     signin_mode: bool,
+    signin_opened: bool,
     seeding: Option<String>,
     gateway: GatewaySnapshot,
 }
@@ -2517,6 +2522,7 @@ fn build_snapshot(shared: &Shared) -> Result<Snapshot, String> {
                         .get(&profile.id)
                         .is_some_and(|reading| reading.attention),
                 signin_mode: alive && signin_profiles.contains(&profile.id),
+                signin_opened: profile.signin_opened,
                 gateway: gateway_snapshot(profile, readings.get(&profile.id)),
             }
         })
@@ -3544,6 +3550,7 @@ fn launch_signin(shared: &Shared, profile: &mut StoredProfile, chrome: &Path) ->
         children.insert(pid, SpawnLease { child, devtools: None });
     }
     profile.pid_started = capture_identity(shared, pid, &binary);
+    profile.signin_opened = true;
     Ok(())
 }
 
@@ -3888,6 +3895,7 @@ fn append_profile(stored: &mut Stored, raw_label: &str) -> Result<String, String
         open_failures: 0,
         prepared: None,
         prepared_extensions: Vec::new(),
+        signin_opened: false,
     });
     Ok(id)
 }
@@ -4237,6 +4245,7 @@ mod tests {
             open_failures: 0,
             prepared: None,
             prepared_extensions: Vec::new(),
+            signin_opened: false,
         }
     }
 
@@ -5604,5 +5613,20 @@ mod tests {
             .iter()
             .any(|arg| arg.contains("enable-unsafe-extension-debugging")));
         assert!(!args.iter().any(|arg| arg.contains("enable-automation")));
+    }
+
+    #[test]
+    fn stored_profile_deserializes_legacy_records_with_signin_opened_false() {
+        let legacy = serde_json::json!({
+            "id": "0123456789abcdef01234567",
+            "number": 1,
+            "label": "Account 1",
+            "enabled": true,
+            "desired_open": false,
+            "image_worker_id": null,
+            "video_worker_id": null
+        });
+        let parsed: StoredProfile = serde_json::from_value(legacy).expect("legacy profile parses");
+        assert!(!parsed.signin_opened);
     }
 }
