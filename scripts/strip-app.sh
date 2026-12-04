@@ -5,7 +5,7 @@
 # symbols stay.
 set -eu
 APP="${1:?usage: strip-app.sh <App.app>}"
-IDENTITY='KH Studio Local Signing'
+IDENTITY="${RELAY_SIGN_IDENTITY:-KH Studio Local Signing 2026-11-27}"
 EXE="$APP/Contents/MacOS/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Contents/Info.plist")"
 # Sparkle (INTEGRATION.md §3A/§3B): the framework is copied in after Tauri's own assembly and its
 # nested code is signed before the app, so `codesign --verify --deep --strict` proves the order.

@@ -51,6 +51,6 @@ test('local-only native capability and release metadata stay explicit', async ()
   assert.deepEqual(config.bundle.resources, { '../desktop-resources/': 'relay/' });
   const browserDefinitions = JSON.parse(await load('../desktop/browsers.json'));
   assert.deepEqual(browserDefinitions.map(browser => browser.id), ['chrome', 'edge', 'brave']);
-  assert.equal(config.bundle.macOS.signingIdentity, 'KH Studio Local Signing');
+  assert.equal(config.bundle.macOS.signingIdentity, 'KH Studio Local Signing 2026-11-27');
   assert.ok(!capability.permissions.some(value => /http|shell|fs|process|opener/.test(value)));
 });
