@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readWorkers, mintWorker, revokeWorker, reportedCredit, workerState } from '../web/api.mjs';
+import { readWorkers, mintWorker, revokeWorker, removeWorker, reportedCredit, workerState } from '../web/api.mjs';
 
 function response(t, data, status = 200) {
   const calls = [];
@@ -56,6 +56,14 @@ test('revocation uses DELETE and escapes the id within its route', async (t) => 
   await revokeWorker('worker/a');
   assert.equal(calls[0].url, '/admin/api/extension-workers/worker%2Fa');
   assert.equal(calls[0].method, 'DELETE');
+  assert.equal(calls[0].body, undefined);
+});
+
+test('removing an unpaired worker posts to its remove route with escaped id', async (t) => {
+  const calls = response(t, { ok: true, removed: 1 });
+  await removeWorker('worker/a');
+  assert.equal(calls[0].url, '/admin/api/extension-workers/worker%2Fa/remove');
+  assert.equal(calls[0].method, 'POST');
   assert.equal(calls[0].body, undefined);
 });
 

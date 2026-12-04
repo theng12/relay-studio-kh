@@ -4,22 +4,22 @@
     {
       "id": "unified",
       "name": "Story Studio Extension",
-      "version": "1.2.0",
-      "source_commit": "7fc6fe965e4a1cfc5e02ea9ed44ae767bfa9e2c6",
+      "version": "1.2.1",
+      "source_commit": "d435fd5ce8395936ccfe5f84b682818d4efe86bf",
       "accepted": true,
-      "manifest_sha256": "c6b9ad515575d63170a7a7edd010e441ade2efdb353b1976f34a72c46d2f89e9",
+      "manifest_sha256": "eb4504bc1ce95383bf7d827187ce5f8c1a25cc28825d74be761d17fb5fc28a8a",
       "files": [
         {
           "path": "CHANGELOG.md",
-          "sha256": "3c05e3dd6575a7605976faa69a6ba63066d21668f5ff54287525206e2fb82e9b"
+          "sha256": "d61ed78f315c18ed9f3fd7b9c55220d5a2d2cfe4d964bf80f90624c989340a86"
         },
         {
           "path": "manifest.json",
-          "sha256": "c6b9ad515575d63170a7a7edd010e441ade2efdb353b1976f34a72c46d2f89e9"
+          "sha256": "eb4504bc1ce95383bf7d827187ce5f8c1a25cc28825d74be761d17fb5fc28a8a"
         },
         {
           "path": "src/background.js",
-          "sha256": "7d6ed997b684b33ae40bcf5332e74101ea13a496af3c7ab3f70e2fe9518a829f"
+          "sha256": "2c4457f17502c36fdf9757935f96f606514b7742b7d264044389d3d09296be2d"
         },
         {
           "path": "src/content/bridge-isolated.js",
@@ -103,15 +103,15 @@
         },
         {
           "path": "src/panel/panel.css",
-          "sha256": "c3c6bfb675cdbb42fe90acaed0e012f913b063ccb31ba12175470697faea8160"
+          "sha256": "8ffe6f0c9b26f544c227ca442445c8dad89c3b8e5ec6a3b68cb5d908eae2bcff"
         },
         {
           "path": "src/panel/panel.html",
-          "sha256": "e22de5fb18211c2d83afd33c1442c509eac2c468eba9183b9e5f7b0611b2113f"
+          "sha256": "97230d11f5c9a8f944b385996db64a6bbadd7e12a86823a7769bc592c48fefa1"
         },
         {
           "path": "src/panel/panel.js",
-          "sha256": "0de335a58eab6fda8dee87396278e90a52ed306b594303202f6cbae677fba3a3"
+          "sha256": "f34b87dcf20ee870ca4386b9d670203d2be571dc09ad769d7d7976cb4adab919"
         }
       ]
     }

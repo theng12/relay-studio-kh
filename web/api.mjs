@@ -45,6 +45,7 @@ export async function mintWorker({ workerId, kind }, request) {
 }
 
 export const revokeWorker = (workerId, request) => gatewayRequest(`/${encodeURIComponent(workerId)}`, undefined, 'DELETE', request);
+export const removeWorker = (workerId, request) => gatewayRequest(`/${encodeURIComponent(workerId)}/remove`, undefined, 'POST', request);
 
 export function reportedCredit(credits) {
   const value = credits?.value;

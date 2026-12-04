@@ -1,8 +1,8 @@
-//! Installs and seeds Relay's unpacked extensions in a short, windowless Chrome used only to
-//! prepare a profile. Branded Chrome 137+ ignores `--load-extension`; the supported route is
-//! `Extensions.loadUnpacked` over `--remote-debugging-pipe`, and Chrome 158 needs both the pipe
-//! and `--enable-unsafe-extension-debugging`. The browser the owner signs in with is started
-//! without either flag and never holds this pipe.
+//! Attaches Chrome's extension control pipe (`--enable-unsafe-extension-debugging` and
+//! `--remote-debugging-pipe`) for worker launches (`Open`). Chrome 137+ ignores `--load-extension`,
+//! and Chrome 158 purges CDP-loaded unpacked extensions on restart unless the debugging flag stays
+//! present. For Google Sign-In, Relay's separate `Sign in (no flags)` mode launches Chrome with
+//! only `--user-data-dir` and zero debugging or automation flags.
 use serde_json::Value;
 use std::io::{pipe, PipeReader, PipeWriter, Read, Write};
 use std::os::fd::{AsFd, AsRawFd};
@@ -297,5 +297,19 @@ mod tests {
     fn a_missing_value_is_null_not_an_outer_object() {
         let reply = json!({ "id": 7, "result": { "result": { "type": "undefined" } } });
         assert!(evaluated_value(&reply).is_null());
+    }
+
+    #[test]
+    fn attach_adds_extension_pipe_without_automation_flags() {
+        let mut cmd = std::process::Command::new("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome");
+        let _devtools = super::attach(&mut cmd).expect("attach pipe");
+        let args: Vec<String> = cmd
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        assert!(args.contains(&"--enable-unsafe-extension-debugging".to_string()));
+        assert!(args.contains(&"--remote-debugging-pipe".to_string()));
+        assert!(!args.iter().any(|arg| arg.contains("enable-automation")));
+        assert!(!args.iter().any(|arg| arg.contains("remote-debugging-port")));
     }
 }

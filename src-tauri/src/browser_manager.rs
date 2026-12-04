@@ -5603,5 +5603,6 @@ mod tests {
         assert!(!args
             .iter()
             .any(|arg| arg.contains("enable-unsafe-extension-debugging")));
+        assert!(!args.iter().any(|arg| arg.contains("enable-automation")));
     }
 }

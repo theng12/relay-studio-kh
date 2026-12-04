@@ -1,4 +1,4 @@
-import { readWorkers, mintWorker, revokeWorker, reportedCredit, workerState } from './api.mjs';
+import { readWorkers, mintWorker, revokeWorker, removeWorker, reportedCredit, workerState } from './api.mjs';
 
 export function mountRelayConnector(root, { request = fetch, canManage = false, appInfo } = {}) {
 const KINDS = { video: 'Video Generator', image: 'Image Generator', audio: 'Audio Generator' };
@@ -104,6 +104,22 @@ function workerRow(kind, worker) {
   } else {
     action.disabled = !canManage;
     action.addEventListener('click', () => beginPair(kind, worker?.workerId));
+    if (worker?.revoked === true && canManage) {
+      const remove = element('button', '', 'Remove');
+      remove.type = 'button';
+      remove.addEventListener('click', async () => {
+        remove.disabled = true;
+        try {
+          await removeWorker(worker.workerId, request);
+          await refresh();
+        } catch (error) {
+          $('error-text').textContent = error.message;
+          $('error').hidden = false;
+          remove.disabled = false;
+        }
+      });
+      row.append(remove);
+    }
   }
   return section;
 }
