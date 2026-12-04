@@ -1,5 +1,10 @@
 # What's New
 
+## 0.3.45 — 2026-12-05
+- Fixed Relay becoming unresponsive or showing false errors when closing a managed Chrome browser (especially right after signing in):
+  - Moved heavy browser snapshot, open, sign-in launch, close, and force-close Tauri commands off the macOS WebView main thread via `spawn_blocking`.
+  - Fixed the `close_pending` branch order so verified/owned Chrome processes receive a clean graceful `SIGTERM` first instead of immediately calling `SIGKILL` (`"process confirmation had not arrived yet"`), removed the premature error during the normal graceful-close window, and waited up to 800 ms off-thread for Chrome to exit cleanly before returning the updated snapshot.
+
 ## 0.3.44 — 2026-12-05
 - Fresh or signed-out accounts in Relay now show **Sign in (no flags)** as their primary button instead of **Open**, preventing Google Sign-In's "Couldn't sign you in — This browser or app may not be secure" block on first setup (`Open (worker mode)` moves into `⋯` until signed in or opened once in sign-in mode, then switches back to **Open** automatically).
 

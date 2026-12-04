@@ -1632,6 +1632,14 @@ fn mutate(
     Ok(())
 }
 
+async fn run_blocking<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(work)
+        .await
+        .map_err(|_| "Browser manager worker interrupted.".to_string())?
+}
+
 fn finish(shared: &Shared) -> Result<Snapshot, String> {
     reconcile(shared)?;
     build_snapshot(shared)
@@ -1642,12 +1650,14 @@ fn finish(shared: &Shared) -> Result<Snapshot, String> {
 // ---------------------------------------------------------------------------
 
 #[tauri::command]
-pub(crate) fn manager_snapshot(
+pub(crate) async fn manager_snapshot(
     window: WebviewWindow,
     manager: State<'_, BrowserManager>,
 ) -> Result<Snapshot, String> {
     super::local_only(&window)?;
-    finish(&manager.shared)
+    let shared = manager.shared.clone();
+    drop(manager);
+    run_blocking(move || finish(&shared)).await
 }
 
 /// Pairing is a local-window action; the raw token is handed to the auth module and never
@@ -1987,240 +1997,249 @@ pub(crate) fn manager_loaded_extensions(
 }
 
 #[tauri::command]
-pub(crate) fn manager_open_profiles(
+pub(crate) async fn manager_open_profiles(
     window: WebviewWindow,
     manager: State<'_, BrowserManager>,
     profile_ids: Vec<String>,
 ) -> Result<Snapshot, String> {
     super::local_only(&window)?;
-    let mut rejected: Vec<(String, String)> = Vec::new();
-    // (profile, whether its Chrome was already resident when Open was requested)
-    let mut opened: Vec<(GatewayProfile, bool)> = Vec::new();
-    mutate(&manager.shared, |stored| {
-        for id in &profile_ids {
-            let profile = stored
-                .profiles
-                .iter_mut()
-                .find(|profile| &profile.id == id)
-                .ok_or("Unknown browser profile.")?;
-            if !profile.enabled {
-                rejected.push((profile.id.clone(), "This profile is disabled.".into()));
-                continue;
-            }
-            if profile.close_pending {
-                // Open during a close queues instead of refusing: the launch happens on the
-                // reconcile pass after the old process is gone.
-                profile.desired_open = true;
-                continue;
-            }
-            // Only local Chrome intent is saved; Gateway dispatch stays Gateway's decision.
-            let resident = profile.pid.is_some();
-            profile.desired_open = true;
-            profile.open_failures = 0;
-            clear_close(profile);
-            opened.push((GatewayProfile::from_stored(profile), resident));
-        }
-        Ok(())
-    })?;
-    {
-        let mut inner = locked(&manager.shared)?;
-        for (id, reason) in rejected {
-            inner.errors.insert(id.clone(), reason);
-            inner.attention.remove(&id);
-        }
-    }
-    {
-        // A new open intent drops any earlier close attempt so a later close cannot inherit it.
-        let mut cache = manager.shared.gateway.cache();
-        for (profile, _) in &opened {
-            cache.closes.remove(&profile.id);
-        }
-    }
-    {
-        // And any earlier seeding line: the row must not show last launch's result as this one's.
-        // Taken after the cache guard is gone; reconcile holds the state lock and then this cache,
-        // so nesting them the other way round would be a deadlock.
-        let mut inner = locked(&manager.shared)?;
-        for (profile, resident) in &opened {
-            if !resident {
-                inner.signin_profiles.remove(&profile.id);
-            }
-        }
-        let ids: Vec<&str> = opened.iter().map(|(profile, _)| profile.id.as_str()).collect();
-        forget_last_launch(&mut inner, &ids);
-    }
-    // Dispatch is Gateway's switch and starts off; opening a browser turns it on for its workers.
-    {
-        let targets: Vec<(String, Vec<String>)> = opened
-            .iter()
-            .filter_map(|(profile, _)| {
-                let mut ids = Vec::new();
-                for id in [
-                    profile.unified_worker_id.clone(),
-                    profile.image_worker_id.clone(),
-                    profile.video_worker_id.clone(),
-                    profile.audio_worker_id.clone(),
-                ]
-                .into_iter()
-                .flatten()
-                {
-                    let trimmed = id.trim();
-                    if !trimmed.is_empty() && !ids.iter().any(|existing| existing == trimmed) {
-                        ids.push(trimmed.to_string());
-                    }
-                }
-                (!ids.is_empty()).then(|| (profile.id.clone(), ids))
-            })
-            .collect();
-        if !targets.is_empty() {
-            let shared = manager.shared.clone();
-            tauri::async_runtime::spawn(async move {
-                for (profile_id, ids) in targets {
-                    let note = match crate::pairing::enable_dispatch_for(&ids).await {
-                        Ok(()) => format!("Dispatch on for {}", ids.join(", ")),
-                        Err(error) => format!("Dispatch off — {error}; jobs will not be claimed"),
-                    };
-                    record_seeding(&shared, &profile_id, &note);
-                }
-            });
-        }
-    }
-    let snapshot = finish(&manager.shared)?;
-    // Seeding happens when a profile is prepared, before its browser starts. A browser that was
-    // already resident keeps the connection it was prepared with: say so instead of implying it
-    // picked up a token saved since.
-    {
-        let (directories, _) = super::extensions::loadable_extensions(&manager.shared.app);
-        let machine = super::pairing::read_endpoint()
-            .ok()
-            .flatten()
-            .map(|endpoint| endpoint.machine_id)
-            .unwrap_or_default();
-        if let (Some(origin), false) = (gateway_origin(&manager.shared.app), directories.is_empty()) {
-            let fingerprint = prepared_fingerprint(&directories, &origin, &machine);
-            let stale: Vec<String> = {
-                let inner = locked(&manager.shared)?;
-                opened
-                    .iter()
-                    .filter(|(_, resident)| *resident)
-                    .filter(|(profile, _)| {
-                        inner
-                            .stored
-                            .as_ref()
-                            .and_then(|stored| stored.profiles.iter().find(|stored| stored.id == profile.id))
-                            .and_then(|stored| stored.prepared.clone())
-                            .as_deref()
-                            != Some(fingerprint.as_str())
-                    })
-                    .map(|(profile, _)| profile.id.clone())
-                    .collect()
-            };
-            for id in stale {
-                record_seeding(
-                    &manager.shared,
-                    &id,
-                    "the saved worker connection or extension version changed; close and open this account to apply it",
-                );
-            }
-        }
-    }
-    // Opening never authorizes jobs. A profile that was already resident is activated by pid,
-    // which brings its own windows forward and cannot resume paused or held work.
-    let targets = {
-        let inner = locked(&manager.shared)?;
-        let stored = stored_or_error(&inner)?;
-        opened
-            .iter()
-            .filter(|(profile, resident)| {
-                *resident && inner.measurement.alive.contains(&profile.id)
-            })
-            .filter_map(|(profile, _)| {
-                stored
+    let shared = manager.shared.clone();
+    drop(manager);
+    run_blocking(move || {
+        let mut rejected: Vec<(String, String)> = Vec::new();
+        // (profile, whether its Chrome was already resident when Open was requested)
+        let mut opened: Vec<(GatewayProfile, bool)> = Vec::new();
+        mutate(&shared, |stored| {
+            for id in &profile_ids {
+                let profile = stored
                     .profiles
-                    .iter()
-                    .find(|entry| entry.id == profile.id)
-                    .and_then(|entry| entry.pid)
-                    .map(|pid| (profile.id.clone(), pid))
-            })
-            .collect::<Vec<_>>()
-    };
-    let mut shown = Vec::new();
-    let mut failures: Vec<(String, String)> = Vec::new();
-    for (id, pid) in targets {
-        match show(pid) {
-            Ok(()) => shown.push(id),
-            Err(reason) => failures.push((id, reason)),
+                    .iter_mut()
+                    .find(|profile| &profile.id == id)
+                    .ok_or("Unknown browser profile.")?;
+                if !profile.enabled {
+                    rejected.push((profile.id.clone(), "This profile is disabled.".into()));
+                    continue;
+                }
+                if profile.close_pending {
+                    // Open during a close queues instead of refusing: the launch happens on the
+                    // reconcile pass after the old process is gone.
+                    profile.desired_open = true;
+                    continue;
+                }
+                // Only local Chrome intent is saved; Gateway dispatch stays Gateway's decision.
+                let resident = profile.pid.is_some();
+                profile.desired_open = true;
+                profile.open_failures = 0;
+                clear_close(profile);
+                opened.push((GatewayProfile::from_stored(profile), resident));
+            }
+            Ok(())
+        })?;
+        {
+            let mut inner = locked(&shared)?;
+            for (id, reason) in rejected {
+                inner.errors.insert(id.clone(), reason);
+                inner.attention.remove(&id);
+            }
         }
-    }
-    {
-        let mut inner = locked(&manager.shared)?;
-        let inner = &mut *inner;
-        for id in &shown {
-            clear_resolved_errors(&mut inner.errors, &mut inner.attention, id);
+        {
+            // A new open intent drops any earlier close attempt so a later close cannot inherit it.
+            let mut cache = shared.gateway.cache();
+            for (profile, _) in &opened {
+                cache.closes.remove(&profile.id);
+            }
         }
-        for (id, reason) in failures {
-            inner.errors.insert(id, reason);
+        {
+            // And any earlier seeding line: the row must not show last launch's result as this one's.
+            // Taken after the cache guard is gone; reconcile holds the state lock and then this cache,
+            // so nesting them the other way round would be a deadlock.
+            let mut inner = locked(&shared)?;
+            for (profile, resident) in &opened {
+                if !resident {
+                    inner.signin_profiles.remove(&profile.id);
+                }
+            }
+            let ids: Vec<&str> = opened.iter().map(|(profile, _)| profile.id.as_str()).collect();
+            forget_last_launch(&mut inner, &ids);
         }
-    }
-    Ok(snapshot)
+        // Dispatch is Gateway's switch and starts off; opening a browser turns it on for its workers.
+        {
+            let targets: Vec<(String, Vec<String>)> = opened
+                .iter()
+                .filter_map(|(profile, _)| {
+                    let mut ids = Vec::new();
+                    for id in [
+                        profile.unified_worker_id.clone(),
+                        profile.image_worker_id.clone(),
+                        profile.video_worker_id.clone(),
+                        profile.audio_worker_id.clone(),
+                    ]
+                    .into_iter()
+                    .flatten()
+                    {
+                        let trimmed = id.trim();
+                        if !trimmed.is_empty() && !ids.iter().any(|existing| existing == trimmed) {
+                            ids.push(trimmed.to_string());
+                        }
+                    }
+                    (!ids.is_empty()).then(|| (profile.id.clone(), ids))
+                })
+                .collect();
+            if !targets.is_empty() {
+                let shared = shared.clone();
+                tauri::async_runtime::spawn(async move {
+                    for (profile_id, ids) in targets {
+                        let note = match crate::pairing::enable_dispatch_for(&ids).await {
+                            Ok(()) => format!("Dispatch on for {}", ids.join(", ")),
+                            Err(error) => format!("Dispatch off — {error}; jobs will not be claimed"),
+                        };
+                        record_seeding(&shared, &profile_id, &note);
+                    }
+                });
+            }
+        }
+        let snapshot = finish(&shared)?;
+        // Seeding happens when a profile is prepared, before its browser starts. A browser that was
+        // already resident keeps the connection it was prepared with: say so instead of implying it
+        // picked up a token saved since.
+        {
+            let (directories, _) = super::extensions::loadable_extensions(&shared.app);
+            let machine = super::pairing::read_endpoint()
+                .ok()
+                .flatten()
+                .map(|endpoint| endpoint.machine_id)
+                .unwrap_or_default();
+            if let (Some(origin), false) = (gateway_origin(&shared.app), directories.is_empty()) {
+                let fingerprint = prepared_fingerprint(&directories, &origin, &machine);
+                let stale: Vec<String> = {
+                    let inner = locked(&shared)?;
+                    opened
+                        .iter()
+                        .filter(|(_, resident)| *resident)
+                        .filter(|(profile, _)| {
+                            inner
+                                .stored
+                                .as_ref()
+                                .and_then(|stored| stored.profiles.iter().find(|stored| stored.id == profile.id))
+                                .and_then(|stored| stored.prepared.clone())
+                                .as_deref()
+                                != Some(fingerprint.as_str())
+                        })
+                        .map(|(profile, _)| profile.id.clone())
+                        .collect()
+                };
+                for id in stale {
+                    record_seeding(
+                        &shared,
+                        &id,
+                        "the saved worker connection or extension version changed; close and open this account to apply it",
+                    );
+                }
+            }
+        }
+        // Opening never authorizes jobs. A profile that was already resident is activated by pid,
+        // which brings its own windows forward and cannot resume paused or held work.
+        let targets = {
+            let inner = locked(&shared)?;
+            let stored = stored_or_error(&inner)?;
+            opened
+                .iter()
+                .filter(|(profile, resident)| {
+                    *resident && inner.measurement.alive.contains(&profile.id)
+                })
+                .filter_map(|(profile, _)| {
+                    stored
+                        .profiles
+                        .iter()
+                        .find(|entry| entry.id == profile.id)
+                        .and_then(|entry| entry.pid)
+                        .map(|pid| (profile.id.clone(), pid))
+                })
+                .collect::<Vec<_>>()
+        };
+        let mut shown = Vec::new();
+        let mut failures: Vec<(String, String)> = Vec::new();
+        for (id, pid) in targets {
+            match show(pid) {
+                Ok(()) => shown.push(id),
+                Err(reason) => failures.push((id, reason)),
+            }
+        }
+        {
+            let mut inner = locked(&shared)?;
+            let inner = &mut *inner;
+            for id in &shown {
+                clear_resolved_errors(&mut inner.errors, &mut inner.attention, id);
+            }
+            for (id, reason) in failures {
+                inner.errors.insert(id, reason);
+            }
+        }
+        Ok(snapshot)
+    })
+    .await
 }
 
 /// Launches one profile's Chrome cleanly with zero debugging flags and no control pipe so
 /// Google Sign-In works without "This browser or app may not be secure". Extensions are not
 /// loaded and dispatch is not enabled; close and click Open to resume worker mode.
 #[tauri::command]
-pub(crate) fn manager_open_signin_profile(
+pub(crate) async fn manager_open_signin_profile(
     window: WebviewWindow,
     manager: State<'_, BrowserManager>,
     profile_id: String,
 ) -> Result<Snapshot, String> {
     super::local_only(&window)?;
-    let shared = &manager.shared;
-    let chrome = shared
-        .chrome
-        .clone()
-        .ok_or_else(|| "Google Chrome was not found in Applications; no profile was started.".to_string())?;
-    reconcile(shared)?;
-    {
-        let mut inner = locked(shared)?;
-        let mut stored = stored_or_error(&inner)?.clone();
-        let profile = stored
-            .profiles
-            .iter_mut()
-            .find(|profile| profile.id == profile_id)
-            .ok_or("Unknown browser profile.")?;
-        if !profile.enabled {
-            return Err("This profile is disabled.".into());
-        }
-        if profile.close_pending {
-            return Err(
-                "Close is still finishing for this profile; wait for Chrome to exit before opening for sign-in."
+    let shared = manager.shared.clone();
+    drop(manager);
+    run_blocking(move || {
+        let chrome = shared
+            .chrome
+            .clone()
+            .ok_or_else(|| "Google Chrome was not found in Applications; no profile was started.".to_string())?;
+        reconcile(&shared)?;
+        {
+            let mut inner = locked(&shared)?;
+            let mut stored = stored_or_error(&inner)?.clone();
+            let profile = stored
+                .profiles
+                .iter_mut()
+                .find(|profile| profile.id == profile_id)
+                .ok_or("Unknown browser profile.")?;
+            if !profile.enabled {
+                return Err("This profile is disabled.".into());
+            }
+            if profile.close_pending {
+                return Err(
+                    "Close is still finishing for this profile; wait for Chrome to exit before opening for sign-in."
+                        .into(),
+                );
+            }
+            if profile.pid.is_some() {
+                return Err(
+                    "Close this browser before opening it in sign-in mode (no flags).".into(),
+                );
+            }
+            profile.desired_open = true;
+            profile.open_failures = 0;
+            clear_close(profile);
+            launch_signin(&shared, profile, &chrome)?;
+            validate_state(&stored)?;
+            save_state(&shared.state_path, &stored)?;
+            inner.stored = Some(stored);
+            inner.errors.remove(&profile_id);
+            inner.attention.remove(&profile_id);
+            inner.signin_profiles.insert(profile_id.clone());
+            inner.seeding.insert(
+                profile_id.clone(),
+                "Sign-in mode (no debugging flags, no extensions loaded). Sign into Google, then close and click Open for worker mode."
                     .into(),
             );
         }
-        if profile.pid.is_some() {
-            return Err(
-                "Close this browser before opening it in sign-in mode (no flags).".into(),
-            );
-        }
-        profile.desired_open = true;
-        profile.open_failures = 0;
-        clear_close(profile);
-        launch_signin(shared, profile, &chrome)?;
-        validate_state(&stored)?;
-        save_state(&shared.state_path, &stored)?;
-        inner.stored = Some(stored);
-        inner.errors.remove(&profile_id);
-        inner.attention.remove(&profile_id);
-        inner.signin_profiles.insert(profile_id.clone());
-        inner.seeding.insert(
-            profile_id.clone(),
-            "Sign-in mode (no debugging flags, no extensions loaded). Sign into Google, then close and click Open for worker mode."
-                .into(),
-        );
-    }
-    shared.gateway.cache().closes.remove(&profile_id);
-    finish(shared)
+        shared.gateway.cache().closes.remove(&profile_id);
+        finish(&shared)
+    })
+    .await
 }
 
 /// Show activates the exact managed profile's own running process. It cannot launch Chrome,
@@ -2274,28 +2293,53 @@ pub(crate) fn manager_show_profiles(
 }
 
 #[tauri::command]
-pub(crate) fn manager_close_profiles(
+pub(crate) async fn manager_close_profiles(
     window: WebviewWindow,
     manager: State<'_, BrowserManager>,
     profile_ids: Vec<String>,
 ) -> Result<Snapshot, String> {
     super::local_only(&window)?;
-    mutate(&manager.shared, |stored| {
-        for id in &profile_ids {
-            let profile = stored
-                .profiles
-                .iter_mut()
-                .find(|profile| &profile.id == id)
-                .ok_or("Unknown browser profile.")?;
-            profile.desired_open = false;
-            profile.open_failures = 0;
-            request_close(profile, epoch_now());
+    let shared = manager.shared.clone();
+    drop(manager);
+    run_blocking(move || {
+        mutate(&shared, |stored| {
+            for id in &profile_ids {
+                let profile = stored
+                    .profiles
+                    .iter_mut()
+                    .find(|profile| &profile.id == id)
+                    .ok_or("Unknown browser profile.")?;
+                profile.desired_open = false;
+                profile.open_failures = 0;
+                request_close(profile, epoch_now());
+            }
+            Ok(())
+        })?;
+        // Tell Gateway to stop dispatching now; the deadline below never waits for the answer.
+        stop_dispatch(&shared, &profile_ids);
+        reconcile(&shared)?;
+        let pending_pids: Vec<u32> = {
+            let inner = locked(&shared)?;
+            let stored = stored_or_error(&inner)?;
+            profile_ids
+                .iter()
+                .filter_map(|id| {
+                    let profile = stored.profiles.iter().find(|profile| &profile.id == id)?;
+                    (profile.close_pending).then_some(profile.pid).flatten()
+                })
+                .collect()
+        };
+        if !pending_pids.is_empty() {
+            for _ in 0..8 {
+                if !pending_pids.iter().any(|&pid| pid_running(&shared, pid)) {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(100));
+            }
         }
-        Ok(())
-    })?;
-    // Tell Gateway to stop dispatching now; the deadline below never waits for the answer.
-    stop_dispatch(&manager.shared, &profile_ids);
-    finish(&manager.shared)
+        finish(&shared)
+    })
+    .await
 }
 
 /// Tells Gateway to stop dispatching to these accounts' workers. Fire-and-forget by design: a
@@ -2343,101 +2387,106 @@ fn bound_worker_ids(profile: &StoredProfile) -> Vec<String> {
 /// Explicit owner force close. Only a verified Relay-owned process with Gateway's fresh
 /// safe-to-close acknowledgement is killed; a refusal never falls back to SIGKILL.
 #[tauri::command]
-pub(crate) fn manager_force_close_profiles(
+pub(crate) async fn manager_force_close_profiles(
     window: WebviewWindow,
     manager: State<'_, BrowserManager>,
     profile_ids: Vec<String>,
 ) -> Result<Snapshot, String> {
     super::local_only(&window)?;
-    reconcile(&manager.shared)?;
-    let chrome = manager.shared.chrome.clone();
-    let mut forced: Vec<(String, u32)> = Vec::new();
-    let mut failures: Vec<(String, String)> = Vec::new();
-    {
-        let inner = locked(&manager.shared)?;
-        let stored = stored_or_error(&inner)?;
-        // Validate every id before anything is stopped, so one typo cannot half-apply a kill.
-        if profile_ids
-            .iter()
-            .any(|id| !stored.profiles.iter().any(|profile| &profile.id == id))
+    let shared = manager.shared.clone();
+    drop(manager);
+    run_blocking(move || {
+        reconcile(&shared)?;
+        let chrome = shared.chrome.clone();
+        let mut forced: Vec<(String, u32)> = Vec::new();
+        let mut failures: Vec<(String, String)> = Vec::new();
         {
-            return Err("Unknown browser profile.".into());
-        }
-        for id in &profile_ids {
-            let profile = stored
-                .profiles
+            let inner = locked(&shared)?;
+            let stored = stored_or_error(&inner)?;
+            // Validate every id before anything is stopped, so one typo cannot half-apply a kill.
+            if profile_ids
                 .iter()
-                .find(|profile| &profile.id == id)
-                .ok_or("Unknown browser profile.")?;
-            let Some(pid) = profile.pid else {
-                failures.push((
-                    id.clone(),
-                    "This account is not open, so there is nothing to force close.".into(),
-                ));
-                continue;
-            };
-            let owned = inner
-                .measurement
-                .rows
-                .get(&pid)
-                .map(|row| ownership(row, profile, chrome.as_deref()) == Ownership::Verified)
-                .unwrap_or(false);
-            let input = GatewayProfile::from_stored(profile);
-            match force_close_action(owned, paid_work_block(&input)) {
-                Ok(()) => forced.push((id.clone(), pid)),
-                Err(reason) => failures.push((id.clone(), reason)),
+                .any(|id| !stored.profiles.iter().any(|profile| &profile.id == id))
+            {
+                return Err("Unknown browser profile.".into());
             }
-        }
-    }
-    let mut closed = Vec::new();
-    for (id, pid) in forced {
-        match force_terminate(pid) {
-            Ok(()) => closed.push(id),
-            Err(reason) => failures.push((id, reason)),
-        }
-    }
-    if !closed.is_empty() {
-        mutate(&manager.shared, |stored| {
-            for id in &closed {
+            for id in &profile_ids {
                 let profile = stored
                     .profiles
-                    .iter_mut()
+                    .iter()
                     .find(|profile| &profile.id == id)
                     .ok_or("Unknown browser profile.")?;
-                profile.desired_open = false;
-                clear_close(profile);
-                profile.open_failures = 0;
-                // The killed process is already gone; its pid must not read as a later close.
-                forget_process(profile);
+                let Some(pid) = profile.pid else {
+                    failures.push((
+                        id.clone(),
+                        "This account is not open, so there is nothing to force close.".into(),
+                    ));
+                    continue;
+                };
+                let owned = inner
+                    .measurement
+                    .rows
+                    .get(&pid)
+                    .map(|row| ownership(row, profile, chrome.as_deref()) == Ownership::Verified)
+                    .unwrap_or(false);
+                let input = GatewayProfile::from_stored(profile);
+                match force_close_action(owned, paid_work_block(&input)) {
+                    Ok(()) => forced.push((id.clone(), pid)),
+                    Err(reason) => failures.push((id.clone(), reason)),
+                }
             }
-            Ok(())
-        })?;
-    }
-    {
-        let mut inner = locked(&manager.shared)?;
-        for id in &closed {
-            inner.errors.insert(
-                id.clone(),
-                "Force closed by you. Open tabs were lost; Chrome can restore its session next launch."
-                    .into(),
-            );
-            inner.attention.remove(id);
         }
-        for (id, reason) in failures {
-            inner.errors.insert(id, reason);
+        let mut closed = Vec::new();
+        for (id, pid) in forced {
+            match force_terminate(pid) {
+                Ok(()) => closed.push(id),
+                Err(reason) => failures.push((id, reason)),
+            }
         }
-    }
-    if !closed.is_empty() {
-        let mut cache = manager.shared.gateway.cache();
-        for id in &closed {
-            cache.closes.remove(id);
+        if !closed.is_empty() {
+            mutate(&shared, |stored| {
+                for id in &closed {
+                    let profile = stored
+                        .profiles
+                        .iter_mut()
+                        .find(|profile| &profile.id == id)
+                        .ok_or("Unknown browser profile.")?;
+                    profile.desired_open = false;
+                    clear_close(profile);
+                    profile.open_failures = 0;
+                    // The killed process is already gone; its pid must not read as a later close.
+                    forget_process(profile);
+                }
+                Ok(())
+            })?;
         }
-        // A force close kills the browser that was claiming these workers. Without this, Gateway
-        // keeps assigning to a worker whose browser is gone: the job is accepted, no Relay can
-        // claim it, and nothing reports an error. Close already does this; force close must too.
-        stop_dispatch(&manager.shared, &closed);
-    }
-    finish(&manager.shared)
+        {
+            let mut inner = locked(&shared)?;
+            for id in &closed {
+                inner.errors.insert(
+                    id.clone(),
+                    "Force closed by you. Open tabs were lost; Chrome can restore its session next launch."
+                        .into(),
+                );
+                inner.attention.remove(id);
+            }
+            for (id, reason) in failures {
+                inner.errors.insert(id, reason);
+            }
+        }
+        if !closed.is_empty() {
+            let mut cache = shared.gateway.cache();
+            for id in &closed {
+                cache.closes.remove(id);
+            }
+            // A force close kills the browser that was claiming these workers. Without this, Gateway
+            // keeps assigning to a worker whose browser is gone: the job is accepted, no Relay can
+            // claim it, and nothing reports an error. Close already does this; force close must too.
+            stop_dispatch(&shared, &closed);
+        }
+        finish(&shared)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -2908,84 +2957,104 @@ fn reconcile(shared: &Shared) -> Result<(), String> {
                 changed = true;
                 shared.gateway.cache().closes.remove(&profile.id);
                 errors.remove(&profile.id);
-            } else if leased_running(shared, profile.pid.unwrap_or_default()) {
-                // ps has not confirmed it yet, but the retained child proves this exact process
-                // is the one Relay started. Close it through the lease instead of waiting forever.
+            } else {
                 let pid = profile.pid.unwrap_or_default();
-                if let Some(mut lease) = shared
-                    .children
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner())
-                    .remove(&pid)
-                {
-                    let _ = lease.child.kill();
-                    shared
-                        .children
-                        .lock()
-                        .unwrap_or_else(|poisoned| poisoned.into_inner())
-                        .insert(pid, lease);
-                    errors.insert(
-                        profile.id.clone(),
-                        "Relay is closing a Chrome it started; process confirmation had not arrived yet.".into(),
-                    );
-                }
-            } else if owned {
-                let input = GatewayProfile::from_stored(profile);
-                // A local close never asks Gateway first: the deadline below is the safety
-                // net. Explicit paid work still blocks every escalation, exactly like Force.
-                let paid = paid_work_block(&input);
-                let age = profile
-                    .close_requested_at
-                    .map(|at| (epoch_now() - at).max(0.0))
-                    .unwrap_or(0.0);
-                let pid = profile.pid.unwrap_or_default();
-                match close_step(age, paid.is_some(), true) {
-                    CloseStep::Wait => {
-                        let reason = paid
-                            .unwrap_or_else(|| "Chrome is still closing.".into());
-                        errors.insert(profile.id.clone(), reason);
+                let leased = !owned && leased_running(shared, pid);
+                match close_action(owned, leased) {
+                    CloseAction::Owned => {
+                        let input = GatewayProfile::from_stored(profile);
+                        // A local close never asks Gateway first: the deadline below is the safety
+                        // net. Explicit paid work still blocks every escalation, exactly like Force.
+                        let paid = paid_work_block(&input);
+                        let age = profile
+                            .close_requested_at
+                            .map(|at| (epoch_now() - at).max(0.0))
+                            .unwrap_or(0.0);
+                        match close_step(age, paid.is_some(), true) {
+                            CloseStep::Wait => {
+                                let reason = paid
+                                    .unwrap_or_else(|| "Chrome is still closing.".into());
+                                errors.insert(profile.id.clone(), reason);
+                            }
+                            // The browsing browser has no control pipe; SIGTERM is its normal clean close.
+                            CloseStep::Term => match terminate(pid) {
+                                Ok(()) => {
+                                    if let Some(reason) = term_retry_error(age) {
+                                        errors.insert(profile.id.clone(), reason.into());
+                                    } else {
+                                        errors.remove(&profile.id);
+                                    }
+                                }
+                                Err(reason) => {
+                                    errors.insert(profile.id.clone(), reason);
+                                }
+                            },
+                            CloseStep::Force => match force_terminate(pid) {
+                                Ok(()) => {
+                                    errors.insert(
+                                        profile.id.clone(),
+                                        "Chrome ignored the close request; Relay is forcing this account closed.".into(),
+                                    );
+                                }
+                                Err(reason) => {
+                                    errors.insert(profile.id.clone(), reason);
+                                }
+                            },
+                            CloseStep::GiveUp => {
+                                // Never leave a row stuck on a close that will not happen: say what
+                                // happened and keep Open/Delete usable.
+                                clear_close(profile);
+                                changed = true;
+                                shared.gateway.cache().closes.remove(&profile.id);
+                                errors.insert(
+                                    profile.id.clone(),
+                                    format!(
+                                        "Chrome pid {pid} did not exit after a forced close; Relay keeps the account usable — Open again to retry the close."
+                                    ),
+                                );
+                                attention.insert(profile.id.clone());
+                            }
+                        }
                     }
-                    // The browsing browser has no control pipe; SIGTERM is its normal clean close.
-                    CloseStep::Term => match terminate(pid) {
-                        Ok(()) => {
-                            errors.insert(
-                                profile.id.clone(),
-                                if age < CLOSE_GRACE_SECONDS {
-                                    "Waiting for Chrome to finish its graceful close.".into()
-                                } else {
-                                    "Chrome did not quit in time; Relay asked it again to close.".into()
-                                },
-                            );
-                        }
-                        Err(reason) => {
-                            errors.insert(profile.id.clone(), reason);
-                        }
-                    },
-                    CloseStep::Force => match force_terminate(pid) {
-                        Ok(()) => {
+                    CloseAction::Leased => {
+                        // ps has not confirmed this newly spawned pid yet, but the retained child proves
+                        // it is ours. Try graceful SIGTERM first; only kill after CLOSE_KILL_AFTER_SECONDS.
+                        let age = profile
+                            .close_requested_at
+                            .map(|at| (epoch_now() - at).max(0.0))
+                            .unwrap_or(0.0);
+                        if age < CLOSE_KILL_AFTER_SECONDS {
+                            match terminate(pid) {
+                                Ok(()) => {
+                                    if let Some(reason) = term_retry_error(age) {
+                                        errors.insert(profile.id.clone(), reason.into());
+                                    } else {
+                                        errors.remove(&profile.id);
+                                    }
+                                }
+                                Err(reason) => {
+                                    errors.insert(profile.id.clone(), reason);
+                                }
+                            }
+                        } else if let Some(mut lease) = shared
+                            .children
+                            .lock()
+                            .unwrap_or_else(|poisoned| poisoned.into_inner())
+                            .remove(&pid)
+                        {
+                            let _ = lease.child.kill();
+                            shared
+                                .children
+                                .lock()
+                                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                                .insert(pid, lease);
                             errors.insert(
                                 profile.id.clone(),
                                 "Chrome ignored the close request; Relay is forcing this account closed.".into(),
                             );
                         }
-                        Err(reason) => {
-                            errors.insert(profile.id.clone(), reason);
-                        }
-                    },
-                    CloseStep::GiveUp => {
-                        // Never leave a row stuck on a close that will not happen: say what
-                        // happened and keep Open/Delete usable.
-                        clear_close(profile);
-                        changed = true;
-                        shared.gateway.cache().closes.remove(&profile.id);
-                        errors.insert(
-                            profile.id.clone(),
-                            format!(
-                                "Chrome pid {pid} did not exit after a forced close; Relay keeps the account usable — Open again to retry the close."
-                            ),
-                        );
-                        attention.insert(profile.id.clone());
                     }
+                    CloseAction::None => {}
                 }
             }
         }
@@ -3066,6 +3135,28 @@ pub(crate) enum CloseStep {
     Term,
     Force,
     GiveUp,
+}
+
+#[derive(Debug, PartialEq)]
+enum CloseAction {
+    Owned,
+    Leased,
+    None,
+}
+
+fn close_action(owned: bool, leased: bool) -> CloseAction {
+    if owned {
+        CloseAction::Owned
+    } else if leased {
+        CloseAction::Leased
+    } else {
+        CloseAction::None
+    }
+}
+
+fn term_retry_error(age: f64) -> Option<&'static str> {
+    (age >= CLOSE_GRACE_SECONDS)
+        .then_some("Chrome did not quit in time; Relay asked it again to close.")
 }
 
 pub(crate) fn close_step(age: f64, paid_blocked: bool, authorized: bool) -> CloseStep {
@@ -3785,6 +3876,23 @@ fn leased_running(shared: &Shared, pid: u32) -> bool {
         children.remove(&pid);
     }
     alive
+}
+
+fn pid_running(shared: &Shared, pid: u32) -> bool {
+    if pid == 0 {
+        return false;
+    }
+    if leased_running(shared, pid) {
+        return true;
+    }
+    #[cfg(unix)]
+    unsafe {
+        libc::kill(pid as libc::pid_t, 0) == 0
+    }
+    #[cfg(not(unix))]
+    {
+        false
+    }
 }
 
 /// Args are exactly Chrome's own user-data-dir selection; no credential or security flag is ever
@@ -5628,5 +5736,15 @@ mod tests {
         });
         let parsed: StoredProfile = serde_json::from_value(legacy).expect("legacy profile parses");
         assert!(!parsed.signin_opened);
+    }
+
+    #[test]
+    fn owned_profile_prefers_graceful_close_over_lease_kill_and_stays_error_free_within_grace() {
+        assert_eq!(close_action(true, true), CloseAction::Owned);
+        assert_eq!(close_action(false, true), CloseAction::Leased);
+        assert_eq!(close_action(false, false), CloseAction::None);
+        assert_eq!(term_retry_error(0.0), None);
+        assert_eq!(term_retry_error(CLOSE_GRACE_SECONDS - 0.1), None);
+        assert!(term_retry_error(CLOSE_GRACE_SECONDS).is_some());
     }
 }
