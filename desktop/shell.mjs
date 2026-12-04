@@ -1,5 +1,35 @@
 // Sidebar navigation for the desktop shell. Every page owns its own scroll and keeps its position.
 const PAGES = ['overview', 'accounts', 'browsers', 'memory', 'gateway', 'extensions', 'settings', 'whats-new'];
+const LEGACY_ALERT_IDS = ['error', 'accounts-error', 'browsers-error', 'memory-error', 'manager-pair-error'];
+
+export function createAlertBanner(doc = document) {
+  const box = doc.getElementById('app-alert');
+  const text = doc.getElementById('app-error');
+  const dismiss = doc.getElementById('app-error-dismiss');
+  const clearLegacy = () => {
+    for (const id of LEGACY_ALERT_IDS) {
+      const el = doc.getElementById(id);
+      if (el) { el.textContent = ''; el.hidden = true; }
+    }
+  };
+  const clear = () => {
+    if (text) text.textContent = '';
+    if (box) { box.hidden = true; box.className = 'app-error'; }
+    clearLegacy();
+  };
+  const show = (message, { tone = 'bad' } = {}) => {
+    const body = message === null || message === undefined ? '' : String(message).trim();
+    if (!body) { clear(); return; }
+    clearLegacy();
+    if (text) text.textContent = body;
+    if (box) {
+      box.className = tone === 'ok' ? 'app-error ok' : 'app-error';
+      box.hidden = false;
+    }
+  };
+  if (dismiss) dismiss.addEventListener('click', clear);
+  return { show, clear };
+}
 
 export function mountShell({ onShow = () => {} } = {}) {
   const buttons = [...document.querySelectorAll('.nav-row[data-page]')];

@@ -479,7 +479,7 @@ export function memorySummary(memory = {}) {
   return parts.join(' · ');
 }
 
-export function mountAccounts(invoke) {
+export function mountAccounts(invoke, { onAlert } = {}) {
   installMenuCloser();
   const $ = (id) => document.getElementById(id);
   const list = $('profiles');
@@ -527,12 +527,21 @@ export function mountAccounts(invoke) {
     refs.labelStatus.hidden = !view;
   }
 
-  const setError = (message) => {
-    $('accounts-error').textContent = message ? String(message) : '';
-    $('accounts-error').hidden = !message;
+  const setError = (message, options) => {
+    const text = message ? String(message) : '';
+    if (onAlert) {
+      onAlert(text || null, options);
+      return;
+    }
+    $('accounts-error').textContent = text;
+    $('accounts-error').hidden = !text;
   };
   const setPairError = (message, secret) => {
     const text = message ? String(message).split(secret || '\u0000').join('[hidden]') : '';
+    if (onAlert) {
+      onAlert(text || null);
+      return;
+    }
     $('manager-pair-error').textContent = text;
     $('manager-pair-error').hidden = !text;
   };
@@ -576,8 +585,7 @@ export function mountAccounts(invoke) {
       selection.delete(id);
       render(next);
       const named = account ? `Account ${account.number} — ${account.label || 'Untitled account'}` : 'Account';
-      $('accounts-error').hidden = false;
-      $('accounts-error').textContent = `${named} deleted.`;
+      setError(`${named} deleted.`, { tone: 'ok' });
     } catch (error) {
       rowErrors.set(id, String(error?.message ?? error));
       // Re-read so a stale list, or an account that no longer exists, cannot outlive the refusal.
@@ -1098,6 +1106,8 @@ export function mountAccounts(invoke) {
     const state = $('manager-pairing-state');
     state.textContent = status.label;
     state.className = `state ${status.paired ? 'ok' : 'off'}`;
+    const unpair = $('manager-unpair');
+    if (unpair) unpair.disabled = !status.paired || busy;
   }
 
   function render(next) {
@@ -1212,10 +1222,15 @@ export function mountAccounts(invoke) {
     if (!ids.length) { setError('Selected accounts are already closed or waiting to close.'); return; }
     runCommand('manager_close_profiles', { profileIds: ids }, ids);
   });
-  // This form lives on Memory & pacing; its errors must be visible there, not on Accounts.
+  // This form lives on Memory & pacing; errors route through the unified alert banner when wired.
   const setMemoryError = (message) => {
-    $('memory-error').textContent = message ? String(message) : '';
-    $('memory-error').hidden = !message;
+    const text = message ? String(message) : '';
+    if (onAlert) {
+      onAlert(text || null);
+      return;
+    }
+    $('memory-error').textContent = text;
+    $('memory-error').hidden = !text;
   };
   $('manager-settings').addEventListener('input', () => setMemoryError(null));
   $('manager-settings').addEventListener('submit', async (event) => {
@@ -1256,8 +1271,30 @@ export function mountAccounts(invoke) {
     if (id) deleteAccount(id);
   });
 
+  function focusAccount(id) {
+    if (!id) return;
+    if (searchText) {
+      searchText = '';
+      if ($('account-search')) $('account-search').value = '';
+      renderList();
+    }
+    const refs = rows.get(id);
+    if (!refs) return;
+    refs.details.hidden = false;
+    refs.detailsButton.textContent = 'Hide details';
+    refs.detailsButton.setAttribute('aria-expanded', 'true');
+    const scroll = () => {
+      refs.li.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      refs.detailsButton.focus({ preventScroll: true });
+    };
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(scroll);
+    else scroll();
+  }
+
   return {
     refresh,
+    applySnapshot: render,
+    focusAccount,
     subscribe(notify) { listeners.add(notify); if (snapshot) notify(snapshot); return () => listeners.delete(notify); },
     current: () => snapshot,
   };

@@ -66,7 +66,10 @@
     </nav>
 
     <main class="content">
-      <p id="app-error" class="app-error" role="alert" hidden></p>
+      <div id="app-alert" class="app-error" role="alert" hidden>
+        <span id="app-error"></span>
+        <button type="button" id="app-error-dismiss" class="ghost" aria-label="Dismiss message">Dismiss</button>
+      </div>
       <section class="page" id="page-overview" aria-labelledby="overview-title">
         <header class="page-head">
           <h2 id="overview-title">Overview</h2>
@@ -235,7 +238,7 @@
           <form id="manager-pair-form">
             <label class="field">Manager token<input id="manager-token" type="password" autocomplete="off" spellcheck="false" aria-describedby="manager-pairing-help"></label>
             <p id="manager-pairing-help" class="secondary">The token is never shown again after pairing and is never saved in browser storage.</p>
-            <div class="actions"><button class="primary" id="manager-pair" type="submit">Pair Gateway</button></div>
+            <div class="actions"><button class="primary" id="manager-pair" type="submit">Pair Gateway</button><button class="ghost danger" id="manager-unpair" type="button" disabled>Unpair</button></div>
             <p id="manager-pair-error" class="secondary" role="alert" hidden></p>
           </form>
           <div class="actions">
@@ -288,9 +291,9 @@
 
         <div class="card">
           <h3>Image price</h3>
-          <label class="field">Credits per image <input id="image-price" type="number" min="0" step="1"></label>
+          <label class="field">Credits per image (override) <input id="image-price" type="number" min="0" step="1"></label>
           <p id="image-price-state" class="secondary" role="status">Reading the saved image price...</p>
-          <p class="help">What Relay reports to Gateway as the price of one image on the image channel. Free is 0 credits.</p>
+          <p class="help">Flow image jobs currently cost 0 credits (<code>flow.image.free</code>) unless overridden here. This sets what Relay quotes Gateway per image.</p>
         </div>
 
         <div class="card">

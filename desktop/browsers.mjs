@@ -61,7 +61,7 @@ export function residentIds(profiles = [], ids = []) {
     .map((profile) => profile.id);
 }
 
-export function mountBrowsers(invoke, accounts) {
+export function mountBrowsers(invoke, accounts, { onAlert } = {}) {
   const $ = (id) => document.getElementById(id);
   const list = $('browser-cards');
   const rows = new Map();
@@ -72,8 +72,13 @@ export function mountBrowsers(invoke, accounts) {
   const busyIds = new Set();
 
   const setError = (message) => {
-    $('browsers-error').textContent = message ? String(message) : '';
-    $('browsers-error').hidden = !message;
+    const text = message ? String(message) : '';
+    if (onAlert) {
+      onAlert(text || null);
+      return;
+    }
+    $('browsers-error').textContent = text;
+    $('browsers-error').hidden = !text;
   };
 
   function providerLine(profile) {

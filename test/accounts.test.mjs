@@ -618,3 +618,21 @@ test('grouped warnings read as sentences for one and many accounts', async () =>
   assert.ok(accounts.includes('Sign in (no flags)'), 'the row menu offers clean sign-in without flags');
   assert.ok(accounts.includes('Unified worker ID'), 'the details drawer exposes Unified worker ID');
 });
+
+test('Gateway manager card includes Unpair, legacy workers collapse, alerts unify, and overview focuses accounts', async () => {
+  const load = async (path) => readFile(new URL(path, import.meta.url), 'utf8');
+  const html = await load('../desktop/index.html');
+  const app = await load('../desktop/app.mjs');
+  const accounts = await load('../desktop/accounts.mjs');
+  const overview = await load('../desktop/overview.mjs');
+  const shell = await load('../desktop/shell.mjs');
+
+  assert.match(html, /id="manager-unpair"/, 'Gateway manager card exposes an Unpair button');
+  assert.match(app, /manager_clear_gateway/, 'Unpair wires to manager_clear_gateway');
+  assert.match(app, /Legacy split workers/, 'legacy split workers collapse inside details');
+  assert.match(html, /id="app-alert"/, 'shared top-level alert banner exists');
+  assert.match(html, /id="app-error-dismiss"/, 'shared top-level alert banner is dismissible');
+  assert.match(shell, /export function createAlertBanner/, 'shell exports unified alert banner controller');
+  assert.match(overview, /show\('accounts', profile\.id\)/, 'clicking an attention row targets that account');
+  assert.match(accounts, /focusAccount/, 'accounts exposes focusAccount to expand and scroll to a row');
+});

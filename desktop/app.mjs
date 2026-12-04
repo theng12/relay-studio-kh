@@ -2,16 +2,17 @@ import info from './app-info.mjs';
 import { imageCreditsPerImage, mountAccounts } from './accounts.mjs';
 import { mountBrowsers } from './browsers.mjs';
 import { mountOverview } from './overview.mjs';
-import { mountShell } from './shell.mjs';
+import { createAlertBanner, mountShell } from './shell.mjs';
 import { createRecovery } from './recovery.mjs';
 import { setupExtensions } from './setup.mjs';
 
 const $ = (id) => document.getElementById(id);
 const invoke = (name, args) => window.__TAURI__.core.invoke(name, args);
-// Failures appear where the person is looking, not only on the Accounts page.
-const showError = (error) => { $('app-error').textContent = String(error); $('app-error').hidden = false; };
-const accounts = mountAccounts(invoke);
-mountBrowsers(invoke, accounts);
+// One shared dismissible top-level alert banner handles errors across all panes.
+const alert = createAlertBanner();
+const showError = (error, options) => alert.show(error, options);
+const accounts = mountAccounts(invoke, { onAlert: showError });
+mountBrowsers(invoke, accounts, { onAlert: showError });
 // Footer: the only external links Relay opens by itself, and live connection facts.
 function renderFooterStatus(snapshot) {
   if (!snapshot || !Array.isArray(snapshot.profiles)) return;
@@ -33,13 +34,15 @@ $('check-updates').addEventListener('click', async () => {
 });
 const shell = mountShell({ onShow: (page) => {
   // A failure belongs to the page where it happened; moving on clears it.
-  $('app-error').hidden = true;
-  $('app-error').textContent = '';
+  alert.clear();
   if (page === 'accounts' || page === 'browsers') accounts.refresh();
   // Opening the Gateway page re-runs pairing, so a fresh binding does not wait for a restart.
   if (page === 'gateway') loadPairingStatus(true);
 } });
-mountOverview(accounts, (page) => shell.show(page));
+mountOverview(accounts, (page, profileId) => {
+  shell.show(page);
+  if (page === 'accounts' && profileId) accounts.focusAccount(profileId);
+});
 setupExtensions(invoke, showError);
 
 const appearanceChoices = [...document.querySelectorAll('input[name="appearance"]')];
@@ -64,8 +67,7 @@ for (const input of accountViewChoices) {
     try { await saveSettings({ accountsView: input.value }); }
     catch (error) {
       try { await loadSettings(); } catch { /* keep the shown choice */ }
-      $('accounts-error').hidden = false;
-      $('accounts-error').textContent = `The account list view was not saved. ${String(error)}`;
+      showError(`The account list view was not saved. ${String(error)}`);
     }
   });
 }
@@ -97,7 +99,7 @@ async function loadSettings() {
   $('login-state').textContent = snapshot.autostart_error || (snapshot.autostart_observed === null ? 'Start at Login has not been checked.' : `Start at Login is ${snapshot.autostart_observed ? 'on' : 'off'}.`);
   const credits = imageCreditsPerImage(currentSettings.image_credits_per_image ?? 0);
   $('image-price').value = String(credits);
-  $('image-price-state').textContent = credits === 0 ? 'Free — 0 credits per image.' : `${credits} credits per image.`;
+  $('image-price-state').textContent = credits === 0 ? '0 credits per image (default — Flow image jobs are free).' : `${credits} credits per image (custom override).`;
   applyAppearance(currentSettings.appearance || 'system');
   return snapshot;
 }
@@ -123,6 +125,7 @@ $('settings').addEventListener('submit', async (event) => {
       gatewayUrl: $('gateway-url').value.trim(),
       allowPlainHttp: $('allow-plain-http').checked,
     });
+    alert.clear();
     await tick();
   } catch (error) {
     try { await loadSettings(); } catch { /* Preserve the original save error. */ }
@@ -185,7 +188,7 @@ async function loadWorkerCredentials() {
   try {
     const rows = await invoke('extension_worker_status');
     list.replaceChildren();
-    for (const row of rows) {
+    const buildRow = (row) => {
       const wrap = document.createElement('div');
       wrap.className = 'worker-credential';
       const title = document.createElement('strong');
@@ -256,7 +259,21 @@ async function loadWorkerCredentials() {
         } catch (error) { $('extension-workers-state').textContent = String(error); }
       });
       wrap.append(title, state, worker, token, reveal, save, test, clear);
-      list.append(wrap);
+      return wrap;
+    };
+    const primaryRows = rows.filter((row) => row.kind === 'unified');
+    const legacyRows = rows.filter((row) => row.kind !== 'unified');
+    for (const row of primaryRows) list.append(buildRow(row));
+    if (legacyRows.length) {
+      const hasLegacyData = legacyRows.some((row) => row.has_token || Boolean(row.worker_id) || row.unreadable || Boolean(workerChecks[row.kind]));
+      const legacy = document.createElement('details');
+      legacy.className = 'legacy-workers';
+      legacy.open = hasLegacyData;
+      const summary = document.createElement('summary');
+      summary.textContent = 'Legacy split workers';
+      legacy.append(summary);
+      for (const row of legacyRows) legacy.append(buildRow(row));
+      list.append(legacy);
     }
   } catch { $('extension-workers-state').textContent = 'Worker credentials could not be read. Save them again below.'; }
 }
@@ -288,6 +305,22 @@ $('copy-data-folder').addEventListener('click', async () => {
   if (!path) { showError('Relay’s data folder is not available yet.'); return; }
   try { await navigator.clipboard.writeText(path); $('data-folder').textContent = 'Folder path copied.'; }
   catch { showError('Could not copy. Select and copy the folder path shown here.'); }
+});
+
+$('manager-unpair')?.addEventListener('click', async () => {
+  const origin = currentSettings?.gateway_url || $('gateway-url').value.trim();
+  if (!origin) { showError('Save a Gateway address first.'); return; }
+  const btn = $('manager-unpair');
+  btn.disabled = true;
+  try {
+    const next = await invoke('manager_clear_gateway', { origin });
+    accounts.applySnapshot(next);
+    alert.clear();
+    $('manager-pairing-note').textContent = 'Manager token removed from Relay’s data folder.';
+  } catch (error) {
+    showError(error);
+    await accounts.refresh();
+  }
 });
 
 $('version').textContent = `v${info.version}`;

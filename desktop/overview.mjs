@@ -82,7 +82,7 @@ function render(snapshot, show) {
     reason.className = 'attention-reason';
     reason.textContent = attentionReason(profile);
     button.append(title, reason);
-    button.addEventListener('click', () => show('accounts'));
+    button.addEventListener('click', () => show('accounts', profile.id));
     item.append(button);
     list.append(item);
   }
