@@ -225,7 +225,7 @@ function installMenuCloser() {
 export function nextStepFor(profile = {}) {
   const gatewayFields = profile.gateway || {};
   const seedingNote = String(profile.seeding || '');
-  if (!value(gatewayFields.image_worker_id) && !value(gatewayFields.video_worker_id) && !value(gatewayFields.audio_worker_id)) {
+  if (!value(gatewayFields.unified_worker_id) && !value(gatewayFields.image_worker_id) && !value(gatewayFields.video_worker_id) && !value(gatewayFields.audio_worker_id)) {
     return 'needs a worker ID';
   }
   if (/not seeded .*no worker token/.test(seedingNote)) return 'needs a worker token in Relay';
@@ -258,11 +258,12 @@ export function showAction(profile = {}) {
   return { visible, disabled: Boolean(profile.close_pending) || state === 'closing', label: 'Show profile' };
 }
 
-export function profileUpdatePayload({ label, enabled, imageWorkerId, videoWorkerId, audioWorkerId } = {}) {
+export function profileUpdatePayload({ label, enabled, unifiedWorkerId, imageWorkerId, videoWorkerId, audioWorkerId } = {}) {
   return {
     label: String(label ?? '').trim(),
     enabled: Boolean(enabled),
     // Empty strings intentionally clear a manual binding; native treats absent arguments as unchanged.
+    unifiedWorkerId: String(unifiedWorkerId ?? '').trim(),
     imageWorkerId: String(imageWorkerId ?? '').trim(),
     videoWorkerId: String(videoWorkerId ?? '').trim(),
     audioWorkerId: String(audioWorkerId ?? '').trim(),
@@ -739,6 +740,13 @@ export function mountAccounts(invoke) {
       detailsButton.textContent = details.hidden ? 'Show details' : 'Hide details';
       detailsButton.setAttribute('aria-expanded', String(!details.hidden));
     });
+    const signInButton = document.createElement('button');
+    signInButton.type = 'button';
+    signInButton.textContent = 'Sign in (no flags)';
+    signInButton.addEventListener('click', () => {
+      closeAllMenus();
+      runCommand('manager_open_signin_profile', { profileId: id }, [id]);
+    });
     const menuTrigger = document.createElement('button');
     menuTrigger.type = 'button';
     menuTrigger.className = 'menu-trigger';
@@ -750,7 +758,7 @@ export function mountAccounts(invoke) {
     menu.className = 'row-menu';
     menu.setAttribute('role', 'menu');
     menu.hidden = true;
-    menu.append(detailsButton, remove);
+    menu.append(signInButton, detailsButton, remove);
     menuTrigger.addEventListener('click', (event) => {
       event.stopPropagation();
       const open = menu.hidden;
@@ -769,7 +777,7 @@ export function mountAccounts(invoke) {
     for (const [name, term] of [
       ['desired', 'Local profile'], ['process', 'Process'], ['processId', 'Process ID'], ['close', 'Close'],
       ['error', 'Error'], ['provider', 'Provider'], ['gatewayAccount', 'Gateway account'], ['gatewaySpend', 'Gateway spending'],
-      ['imageWorker', 'Image worker ID'], ['videoWorker', 'Video worker ID'], ['audioWorker', 'Audio worker ID'], ['nextEligible', 'Next eligible'],
+      ['unifiedWorker', 'Unified worker ID'], ['imageWorker', 'Image worker ID'], ['videoWorker', 'Video worker ID'], ['audioWorker', 'Audio worker ID'], ['nextEligible', 'Next eligible'],
       ['credits', 'Credits'], ['memory', 'Measured memory'], ['seeding', 'Extension seeding'],
     ]) addField(name, term);
 
@@ -783,6 +791,7 @@ export function mountAccounts(invoke) {
       updateProfile(id, profileUpdatePayload({
         label: labelInput.value,
         enabled: enabledInput.checked,
+        unifiedWorkerId: unifiedInput.value,
         imageWorkerId: imageInput.value,
         videoWorkerId: videoInput.value,
         audioWorkerId: audioInput.value,
@@ -807,6 +816,10 @@ export function mountAccounts(invoke) {
       autosave.edit(id, labelInput.value);
     });
     labelInput.addEventListener('compositionend', () => autosave.edit(id, labelInput.value));
+    const unifiedInput = document.createElement('input');
+    unifiedInput.type = 'text';
+    unifiedInput.autocomplete = 'off';
+    unifiedInput.spellcheck = false;
     const imageInput = document.createElement('input');
     imageInput.type = 'text';
     imageInput.autocomplete = 'off';
@@ -826,7 +839,7 @@ export function mountAccounts(invoke) {
     const enabledText = document.createElement('span');
     enabledText.textContent = 'Local profile enabled';
     enabledWrap.append(enabledInput, enabledText);
-    grid.append(makeField('Label', labelInput), makeField('Image worker ID', imageInput), makeField('Video worker ID', videoInput), makeField('Audio worker ID', audioInput), enabledWrap);
+    grid.append(makeField('Label', labelInput), makeField('Unified worker ID', unifiedInput), makeField('Image worker ID', imageInput), makeField('Video worker ID', videoInput), makeField('Audio worker ID', audioInput), enabledWrap);
     const footer = document.createElement('div');
     footer.className = 'edit-footer';
     const save = document.createElement('button');
@@ -844,7 +857,7 @@ export function mountAccounts(invoke) {
     details.append(dl, form);
 
     li.append(row, message, details);
-    return { li, checkbox, ordinal, label, metaText, processState, connectionState, connectionDetail, activityState, creditsRow, action, close, show, remove, message, nextAction, details, detailsButton, fields, labelInput, labelStatus, imageInput, videoInput, audioInput, enabledInput };
+    return { li, checkbox, ordinal, label, metaText, processState, connectionState, connectionDetail, activityState, creditsRow, action, close, show, signIn: signInButton, remove, message, nextAction, details, detailsButton, fields, labelInput, labelStatus, unifiedInput, imageInput, videoInput, audioInput, enabledInput };
   }
 
   function updateRow(refs, profile) {
@@ -889,6 +902,13 @@ export function mountAccounts(invoke) {
     const refusal = rowErrors.get(profile.id);
     refs.message.textContent = refusal ? `Delete failed: ${refusal}` : '';
     refs.message.hidden = !refusal;
+    const isLive = Boolean(profile.close_pending) || LIVE_STATES.has(value(profile.process_state));
+    refs.signIn.disabled = busy || busyIds.has(profile.id) || !profile.enabled || isLive;
+    refs.signIn.title = isLive
+      ? 'Close this browser before opening it in sign-in mode (no flags).'
+      : !profile.enabled
+      ? 'Enable this profile before signing in.'
+      : 'Opens Chrome without debugging flags or Relay extensions so Google Sign-In works cleanly.';
     refs.remove.disabled = busy;
     // The row names the one next step that finishes pairing, instead of leaving it to a legend.
     const nextStepReason = nextStepFor(profile);
@@ -909,18 +929,20 @@ export function mountAccounts(invoke) {
     const credits = creditsView(gateway);
     // A pending draft and a focused caret both outrank the snapshot value.
     if (draft === null && document.activeElement !== refs.labelInput) refs.labelInput.value = label;
+    setInput(refs.unifiedInput, value(gateway.unified_worker_id) || '');
     setInput(refs.imageInput, value(gateway.image_worker_id) || '');
     setInput(refs.videoInput, value(gateway.video_worker_id) || '');
     setInput(refs.audioInput, value(gateway.audio_worker_id) || '');
     if (document.activeElement !== refs.enabledInput && !dirtyForms.has(refs.enabledInput.form)) refs.enabledInput.checked = Boolean(profile.enabled);
     refs.fields.desired.textContent = profile.enabled ? 'Enabled locally; Chrome profile only.' : 'Disabled locally. The saved entry stays.';
-    refs.fields.process.textContent = `${process.label}${process.detail ? ` — ${process.detail}` : ''}`;
+    refs.fields.process.textContent = `${process.label}${profile.signin_mode ? ' (sign-in, no flags)' : ''}${process.detail ? ` — ${process.detail}` : ''}`;
     refs.fields.processId.textContent = value(profile.process_id) || 'Not running';
     refs.fields.close.textContent = profile.close_pending ? 'Waiting for a fresh safe-stop acknowledgement. No force close or job replay.' : 'Not requested';
     refs.fields.error.textContent = value(profile.error) || 'None reported';
     refs.fields.provider.textContent = value(gateway.provider) || 'Not reported';
     refs.fields.gatewayAccount.textContent = value(gateway.account_id) ? `Bound to ${gateway.account_id}. Enablement still follows Gateway authority.` : 'Not bound. Gateway account stays disabled until Gateway authorizes this worker pairing.';
     refs.fields.gatewaySpend.textContent = `${gatewaySpend(gateway)}${number(gateway.reserved) === null ? '' : ` Reserved: ${fmt(gateway.reserved)}.`}${number(gateway.available) === null ? '' : ` Available: ${fmt(gateway.available)}.`}`;
+    refs.fields.unifiedWorker.textContent = value(gateway.unified_worker_id) || 'Not bound';
     refs.fields.imageWorker.textContent = value(gateway.image_worker_id) || 'Not bound';
     refs.fields.videoWorker.textContent = value(gateway.video_worker_id) || 'Not bound';
     refs.fields.audioWorker.textContent = value(gateway.audio_worker_id) || 'Not bound';

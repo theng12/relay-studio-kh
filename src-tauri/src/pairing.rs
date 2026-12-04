@@ -123,9 +123,20 @@ fn client() -> Result<reqwest::Client, String> {
         .map_err(|_| "Relay could not prepare a pairing request.".to_string())
 }
 
+fn gateway_kind(kind: &str) -> &str {
+    if kind == "unified" {
+        "all"
+    } else {
+        kind
+    }
+}
+
 /// Mints one worker token for this worker id through the pairing token.
 pub(crate) async fn mint(endpoint: &Endpoint, worker_id: &str, kind: &str) -> Result<String, String> {
-    let body = serde_json::to_string(&serde_json::json!({ "worker_id": worker_id, "kind": kind }))
+    let body = serde_json::to_string(&serde_json::json!({
+        "worker_id": worker_id,
+        "kind": gateway_kind(kind),
+    }))
         .map_err(|_| "Relay could not encode the pairing request.".to_string())?;
     let response = client()?
         .post(format!("{}{MINT_PATH}", endpoint.url))
@@ -227,39 +238,56 @@ pub(crate) async fn autopair(app: tauri::AppHandle) -> Vec<String> {
     });
     let mut failures = Vec::new();
     for kind in crate::seeding::KINDS {
-        let Some(worker_id) = crate::browser_manager::first_bound_worker_id(&app, kind) else {
-            continue;
-        };
-        let stored = crate::seeding::stored(kind);
-        if let Some((stored_id, token)) = &stored {
-            if stored_id == &worker_id {
-                match worker_token_accepted(&endpoint, token).await {
-                    Ok(true) => {
-                        // Keep the switch on even when the token is unchanged.
-                        let _ = enable_dispatch_for(std::slice::from_ref(&worker_id)).await;
-                        continue;
+        for worker_id in crate::browser_manager::bound_worker_ids_for_kind(&app, kind) {
+            let stored = crate::seeding::stored_for(kind, &worker_id);
+            if let Some((stored_id, token)) = &stored {
+                if stored_id == &worker_id {
+                    match worker_token_accepted(&endpoint, token).await {
+                        Ok(true) => {
+                            // Keep the switch on even when the token is unchanged.
+                            if let Err(error) = enable_dispatch_for(std::slice::from_ref(&worker_id)).await {
+                                let note = format!(
+                                    "{kind}: paired for {worker_id} · dispatch off — {error}; jobs will not be claimed"
+                                );
+                                eprintln!("[relay-pairing] {note}");
+                                if let Some(manager) = tauri::Manager::try_state::<crate::browser_manager::BrowserManager>(&app) {
+                                    crate::browser_manager::log_line(&manager, &note);
+                                }
+                                messages.push(note);
+                            }
+                            continue;
+                        }
+                        Ok(false) => messages.push(format!("{kind}: its worker token was revoked; minting a new one")),
+                        Err(_) => continue,
                     }
-                    Ok(false) => messages.push(format!("{kind}: its worker token was revoked; minting a new one")),
-                    Err(_) => continue,
                 }
             }
-        }
-        match mint(&endpoint, &worker_id, kind).await {
-            Ok(token) => match crate::seeding::store_credential(kind, &worker_id, &token) {
-                Ok(()) => {
-                    let dispatch = match enable_dispatch_for(std::slice::from_ref(&worker_id)).await {
-                        Ok(()) => "dispatch on".to_string(),
-                        Err(error) => format!("dispatch off — {error}; jobs will not be claimed"),
-                    };
-                    messages.push(format!("{kind}: paired automatically for {worker_id} · {dispatch}"));
-                }
-                Err(error) => messages.push(format!("{kind}: minted a token but could not save it — {error}")),
-            },
-            Err(error) => messages.push(format!("{kind}: automatic pairing failed — {error}")),
+            match mint(&endpoint, &worker_id, kind).await {
+                Ok(token) => match crate::seeding::store_credential(kind, &worker_id, &token) {
+                    Ok(()) => {
+                        let dispatch = match enable_dispatch_for(std::slice::from_ref(&worker_id)).await {
+                            Ok(()) => "dispatch on".to_string(),
+                            Err(error) => {
+                                let msg = format!("dispatch off — {error}; jobs will not be claimed");
+                                eprintln!("[relay-pairing] {kind} ({worker_id}): {msg}");
+                                if let Some(manager) = tauri::Manager::try_state::<crate::browser_manager::BrowserManager>(&app) {
+                                    crate::browser_manager::log_line(&manager, &format!("{kind} ({worker_id}): {msg}"));
+                                }
+                                msg
+                            }
+                        };
+                        messages.push(format!("{kind}: paired automatically for {worker_id} · {dispatch}"));
+                    }
+                    Err(error) => messages.push(format!("{kind}: minted a token but could not save it — {error}")),
+                },
+                Err(error) => messages.push(format!("{kind}: automatic pairing failed — {error}")),
+            }
         }
     }
     if !messages.is_empty() {
-        if messages.iter().any(|note| note.contains("failed") || note.contains("could not")) {
+        if messages.iter().any(|note| {
+            note.contains("failed") || note.contains("could not") || note.contains("dispatch off")
+        }) {
             failures.extend(messages.iter().cloned());
         }
     }
@@ -333,5 +361,13 @@ mod tests {
         assert!(read_endpoint().is_err());
         std::env::remove_var("GATEWAY_ENDPOINT_FILE");
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn gateway_kind_maps_unified_to_all_and_preserves_other_kinds() {
+        assert_eq!(gateway_kind("unified"), "all");
+        assert_eq!(gateway_kind("image"), "image");
+        assert_eq!(gateway_kind("video"), "video");
+        assert_eq!(gateway_kind("audio"), "audio");
     }
 }

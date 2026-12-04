@@ -1,10 +1,14 @@
 //! Relay-owned Chrome profile lifecycle.
 //!
-//! Real Chrome processes, each with its own Relay app-support user-data-dir. The browser the
-//! owner uses is ordinary Chrome: no debugging flags and no control pipe. Installing and seeding
-//! its extensions needs Chrome's control pipe, so that runs once in a separate, windowless
-//! preparation process whenever the extension payload or the saved connection changes. Relay
-//! never copies Chrome credentials. Process identity is the pid plus the process start time
+//! Real Chrome processes, each with its own Relay app-support user-data-dir. Two explicit
+//! launch modes exist:
+//! - Worker mode (**Open**): Chrome 158 purges CDP-loaded unpacked extensions across restarts
+//!   without `--enable-unsafe-extension-debugging`, so worker profiles keep Chrome's control
+//!   pipe attached (`--remote-debugging-pipe` + `--enable-unsafe-extension-debugging`) for the
+//!   process lifetime to load and seed the bundled unified extension.
+//! - Sign-in mode (**Sign in (no flags)**): starts Chrome with zero debugging flags and no
+//!   control pipe so Google Sign-In works cleanly without loading Relay extensions.
+//! Relay never copies Chrome credentials. Process identity is the pid plus the process start time
 //! observed at launch, so a reused pid is never treated as ours.
 //!
 //! Gateway authentication and worker readback are supplied by the parent-owned manager_gateway
@@ -41,13 +45,31 @@ const IDENTITY_HOLD: &str =
 #[derive(Clone)]
 pub(crate) struct GatewayProfile {
     pub id: String,
+    pub unified_worker_id: Option<String>,
     pub image_worker_id: Option<String>,
     pub video_worker_id: Option<String>,
     pub audio_worker_id: Option<String>,
     /// Exact normalized Gateway origin the worker generations were captured under.
     pub binding_origin: Option<String>,
+    pub unified_worker_generation: Option<String>,
     pub image_worker_generation: Option<String>,
     pub video_worker_generation: Option<String>,
+}
+
+impl GatewayProfile {
+    fn from_stored(profile: &StoredProfile) -> Self {
+        Self {
+            id: profile.id.clone(),
+            unified_worker_id: profile.unified_worker_id.clone(),
+            image_worker_id: profile.image_worker_id.clone(),
+            video_worker_id: profile.video_worker_id.clone(),
+            audio_worker_id: profile.audio_worker_id.clone(),
+            binding_origin: profile.binding_origin.clone(),
+            unified_worker_generation: profile.unified_worker_generation.clone(),
+            image_worker_generation: profile.image_worker_generation.clone(),
+            video_worker_generation: profile.video_worker_generation.clone(),
+        }
+    }
 }
 
 /// Authenticated per-profile readback. Missing fields stay unknown in the snapshot.
@@ -579,17 +601,23 @@ fn epoch_now() -> f64 {
         .unwrap_or(0.0)
 }
 
+fn kind_matches(actual: Option<&str>, expected: &str) -> bool {
+    actual == Some(expected) || (expected == "all" && actual == Some("unified"))
+}
+
 fn worker_ids(profile: &GatewayProfile) -> Vec<String> {
     let mut ids = Vec::new();
     for id in [
+        profile.unified_worker_id.clone(),
         profile.image_worker_id.clone(),
         profile.video_worker_id.clone(),
     ]
     .into_iter()
     .flatten()
     {
-        if !ids.contains(&id) {
-            ids.push(id);
+        let trimmed = id.trim();
+        if !trimmed.is_empty() && !ids.iter().any(|existing| existing == trimmed) {
+            ids.push(trimmed.to_string());
         }
     }
     ids
@@ -621,15 +649,7 @@ fn gateway_profiles(stored: &Stored) -> Vec<GatewayProfile> {
     stored
         .profiles
         .iter()
-        .map(|profile| GatewayProfile {
-            id: profile.id.clone(),
-            image_worker_id: profile.image_worker_id.clone(),
-            video_worker_id: profile.video_worker_id.clone(),
-            audio_worker_id: profile.audio_worker_id.clone(),
-            binding_origin: profile.binding_origin.clone(),
-            image_worker_generation: profile.image_worker_generation.clone(),
-            video_worker_generation: profile.video_worker_generation.clone(),
-        })
+        .map(GatewayProfile::from_stored)
         .collect()
 }
 
@@ -655,7 +675,7 @@ fn pacing_worker_ids(
                 .find(|worker| worker.worker_id == binding.worker_id)
                 .ok_or("A bound worker is outside the current manager readback.")?;
             if !worker.has_live_token
-                || worker.kind.as_deref() != Some(binding.kind.as_str())
+                || !kind_matches(worker.kind.as_deref(), &binding.kind)
                 || worker.control.credential_generation.as_deref()
                     != Some(binding.credential_generation.as_str())
             {
@@ -671,7 +691,7 @@ fn pacing_worker_ids(
         }
     }
     if ids.is_empty() {
-        return Err("Bind image and video workers before applying pacing.".into());
+        return Err("Bind a unified worker or image and video workers before applying pacing.".into());
     }
     Ok(ids)
 }
@@ -713,12 +733,16 @@ fn pacing_is_applied(
     })
 }
 
-/// Both physical siblings must be explicitly bound with the exact generation captured for this
-/// origin. One worker, one reused id for both kinds, or an unknown generation all hold close.
+/// Either a unified worker or both physical siblings must be explicitly bound with the exact
+/// generation captured for this origin.
 fn expected_bindings(
     profile: &GatewayProfile,
     origin: &str,
 ) -> Result<Vec<manager_gateway::ExpectedWorkerBinding>, String> {
+    let unified = profile
+        .unified_worker_id
+        .as_deref()
+        .filter(|id| !id.is_empty());
     let image = profile
         .image_worker_id
         .as_deref()
@@ -727,14 +751,24 @@ fn expected_bindings(
         .video_worker_id
         .as_deref()
         .filter(|id| !id.is_empty());
-    let (Some(image), Some(video)) = (image, video) else {
+    if unified.is_none() {
+        let (Some(image), Some(video)) = (image, video) else {
+            return Err(
+                "Both an image and a video worker (or a unified worker) must be bound before this profile can close."
+                    .into(),
+            );
+        };
+        if image == video {
+            return Err(
+                "The image and video bindings must be two different workers; close waits.".into(),
+            );
+        }
+    } else if (image.is_some() && image == video)
+        || (image.is_some() && image == unified)
+        || (video.is_some() && video == unified)
+    {
         return Err(
-            "Both an image and a video worker must be bound before this profile can close.".into(),
-        );
-    };
-    if image == video {
-        return Err(
-            "The image and video bindings must be two different workers; close waits.".into(),
+            "Worker bindings on a single profile must be distinct workers; close waits.".into(),
         );
     }
     let Some(binding_origin) = profile.binding_origin.as_deref() else {
@@ -749,34 +783,70 @@ fn expected_bindings(
                 .into(),
         );
     }
-    let (Some(image_generation), Some(video_generation)) = (
-        profile.image_worker_generation.as_deref(),
-        profile.video_worker_generation.as_deref(),
-    ) else {
-        return Err(
-            "The saved credential generation for an image or video worker is unknown; save the account binding while Gateway is connected."
-                .into(),
-        );
-    };
-    Ok(vec![
-        manager_gateway::ExpectedWorkerBinding {
+    let mut bindings = Vec::new();
+    if let Some(unified) = unified {
+        let Some(unified_generation) = profile
+            .unified_worker_generation
+            .as_deref()
+            .filter(|generation| !generation.is_empty())
+        else {
+            return Err(
+                "The saved credential generation for this unified worker is unknown; save the account binding while Gateway is connected."
+                    .into(),
+            );
+        };
+        bindings.push(manager_gateway::ExpectedWorkerBinding {
+            worker_id: unified.to_string(),
+            kind: "all".into(),
+            credential_generation: unified_generation.to_string(),
+        });
+    }
+    if let Some(image) = image {
+        let Some(image_generation) = profile
+            .image_worker_generation
+            .as_deref()
+            .filter(|generation| !generation.is_empty())
+        else {
+            return Err(
+                "The saved credential generation for an image or video worker is unknown; save the account binding while Gateway is connected."
+                    .into(),
+            );
+        };
+        bindings.push(manager_gateway::ExpectedWorkerBinding {
             worker_id: image.to_string(),
             kind: "image".into(),
             credential_generation: image_generation.to_string(),
-        },
-        manager_gateway::ExpectedWorkerBinding {
+        });
+    }
+    if let Some(video) = video {
+        let Some(video_generation) = profile
+            .video_worker_generation
+            .as_deref()
+            .filter(|generation| !generation.is_empty())
+        else {
+            return Err(
+                "The saved credential generation for an image or video worker is unknown; save the account binding while Gateway is connected."
+                    .into(),
+            );
+        };
+        bindings.push(manager_gateway::ExpectedWorkerBinding {
             worker_id: video.to_string(),
             kind: "video".into(),
             credential_generation: video_generation.to_string(),
-        },
-    ])
+        });
+    }
+    Ok(bindings)
 }
 
 /// A profile with no worker ids is local work: Relay stops its own Chrome without Gateway.
 fn no_close_workers(profile: &GatewayProfile) -> bool {
-    [&profile.image_worker_id, &profile.video_worker_id]
-        .iter()
-        .all(|id| id.as_deref().map_or(true, str::is_empty))
+    [
+        &profile.unified_worker_id,
+        &profile.image_worker_id,
+        &profile.video_worker_id,
+    ]
+    .iter()
+    .all(|id| id.as_deref().map_or(true, str::is_empty))
 }
 
 /// Graceful close asks Gateway only about the worker kinds this profile actually has.
@@ -786,6 +856,11 @@ fn close_bindings(
 ) -> Result<Vec<manager_gateway::ExpectedWorkerBinding>, String> {
     let mut bindings = Vec::new();
     for (id, generation, kind) in [
+        (
+            &profile.unified_worker_id,
+            &profile.unified_worker_generation,
+            "all",
+        ),
         (
             &profile.image_worker_id,
             &profile.image_worker_generation,
@@ -920,7 +995,7 @@ fn response_revisions(
                 binding.worker_id
             ));
         }
-        if worker.kind.as_deref() != Some(binding.kind.as_str()) {
+        if !kind_matches(worker.kind.as_deref(), &binding.kind) {
             return Err(format!(
                 "Worker {} no longer matches its saved kind; close waits.",
                 binding.worker_id
@@ -962,16 +1037,17 @@ fn response_revisions(
 /// whole capture rather than quietly weakening close safety for it.
 fn verified_generations(
     view: &manager_gateway::ManagerView,
+    unified_worker_id: Option<&str>,
     image_worker_id: Option<&str>,
     video_worker_id: Option<&str>,
     now: f64,
-) -> Option<(Option<String>, Option<String>)> {
+) -> Option<(Option<String>, Option<String>, Option<String>)> {
     if !view.is_fresh(now) {
         return None;
     }
     let generation = |id: &str, kind: &str| {
         let worker = view.workers.iter().find(|worker| worker.worker_id == id)?;
-        if !worker.has_live_token || worker.kind.as_deref() != Some(kind) {
+        if !worker.has_live_token || !kind_matches(worker.kind.as_deref(), kind) {
             return None;
         }
         let received_at = worker.received_at?;
@@ -990,6 +1066,10 @@ fn verified_generations(
             .filter(|generation| !generation.is_empty())
             .map(ToString::to_string)
     };
+    let unified = match unified_worker_id.filter(|id| !id.is_empty()) {
+        Some(id) => Some(generation(id, "all")?),
+        None => None,
+    };
     let image = match image_worker_id.filter(|id| !id.is_empty()) {
         Some(id) => Some(generation(id, "image")?),
         None => None,
@@ -998,16 +1078,20 @@ fn verified_generations(
         Some(id) => Some(generation(id, "video")?),
         None => None,
     };
-    if image.is_none() && video.is_none() {
+    if unified.is_none() && image.is_none() && video.is_none() {
         return None;
     }
-    Some((image, video))
+    Some((unified, image, video))
 }
 
 fn complete_binding(profile: &StoredProfile) -> bool {
     profile.binding_origin.is_some()
-        && (profile.image_worker_id.is_none() || profile.image_worker_generation.is_some())
-        && (profile.video_worker_id.is_none() || profile.video_worker_generation.is_some())
+        && (profile.unified_worker_id.as_deref().is_none_or(str::is_empty)
+            || profile.unified_worker_generation.is_some())
+        && (profile.image_worker_id.as_deref().is_none_or(str::is_empty)
+            || profile.image_worker_generation.is_some())
+        && (profile.video_worker_id.as_deref().is_none_or(str::is_empty)
+            || profile.video_worker_generation.is_some())
 }
 
 /// Pairing is a reconciliation point only for a missing initial binding. A recorded binding,
@@ -1022,14 +1106,16 @@ fn fill_initial_bindings(
         if complete_binding(profile) {
             continue;
         }
-        let Some((image, video)) = verified_generations(
+        let Some((unified, image, video)) = verified_generations(
             view,
+            profile.unified_worker_id.as_deref(),
             profile.image_worker_id.as_deref(),
             profile.video_worker_id.as_deref(),
             now,
         ) else {
             continue;
         };
+        profile.unified_worker_generation = unified;
         profile.image_worker_generation = image;
         profile.video_worker_generation = video;
         profile.binding_origin = Some(origin.to_string());
@@ -1181,10 +1267,14 @@ struct StoredProfile {
     video_worker_id: Option<String>,
     #[serde(default)]
     audio_worker_id: Option<String>,
+    #[serde(default)]
+    unified_worker_id: Option<String>,
     /// Exact normalized Gateway origin and per-worker credential generations captured by a
     /// deliberate pairing or explicit account Save. Label-only saves never change them.
     #[serde(default)]
     binding_origin: Option<String>,
+    #[serde(default)]
+    unified_worker_generation: Option<String>,
     #[serde(default)]
     image_worker_generation: Option<String>,
     #[serde(default)]
@@ -1315,6 +1405,7 @@ struct ProfileSnapshot {
     close_requested_at: Option<f64>,
     error: Option<String>,
     attention: bool,
+    signin_mode: bool,
     seeding: Option<String>,
     gateway: GatewaySnapshot,
 }
@@ -1328,6 +1419,7 @@ struct GatewaySnapshot {
     activity: String,
     provider: Option<String>,
     account_id: Option<String>,
+    unified_worker_id: Option<String>,
     image_worker_id: Option<String>,
     video_worker_id: Option<String>,
     audio_worker_id: Option<String>,
@@ -1410,6 +1502,8 @@ struct Inner {
     measurement: Measurement,
     // Last launch's per-extension seeding lines, keyed by profile id.
     seeding: HashMap<String, String>,
+    // Profiles currently launched in clean sign-in mode (zero debug flags, no control pipe).
+    signin_profiles: HashSet<String>,
 }
 
 impl Default for Inner {
@@ -1421,6 +1515,7 @@ impl Default for Inner {
             errors: HashMap::new(),
             attention: HashSet::new(),
             measurement: Measurement::default(),
+            signin_profiles: HashSet::new(),
         }
     }
 }
@@ -1612,14 +1707,18 @@ pub(crate) fn manager_update_profile(
     profile_id: String,
     label: Option<String>,
     enabled: Option<bool>,
+    unified_worker_id: Option<String>,
     image_worker_id: Option<String>,
     video_worker_id: Option<String>,
     audio_worker_id: Option<String>,
 ) -> Result<Snapshot, String> {
     super::local_only(&window)?;
     // A label-only update passes no worker fields and never rebinds. Passing a worker field is
-    // the explicit account Save that reconciles both generations from a fresh authenticated view.
-    let rebind = image_worker_id.is_some() || video_worker_id.is_some() || audio_worker_id.is_some();
+    // the explicit account Save that reconciles generations from a fresh authenticated view.
+    let rebind = unified_worker_id.is_some()
+        || image_worker_id.is_some()
+        || video_worker_id.is_some()
+        || audio_worker_id.is_some();
     let binding_view = if rebind {
         manager.shared.gateway.current_view()
     } else {
@@ -1647,6 +1746,10 @@ pub(crate) fn manager_update_profile(
         // authorization always evaluates the workers that were bound when close was requested.
         // Filling a missing binding stays allowed; replacing or clearing a recorded one does not.
         let frozen = profile.pid.is_some() || profile.close_pending;
+        if let Some(worker) = unified_worker_id {
+            let next = normalize_worker(worker)?;
+            profile.unified_worker_id = updated_binding(&profile.unified_worker_id, next, frozen)?;
+        }
         if let Some(worker) = image_worker_id {
             let next = normalize_worker(worker)?;
             profile.image_worker_id = updated_binding(&profile.image_worker_id, next, frozen)?;
@@ -1660,11 +1763,12 @@ pub(crate) fn manager_update_profile(
             profile.audio_worker_id = updated_binding(&profile.audio_worker_id, next, frozen)?;
         }
         if rebind {
-            // The mapping is written as one atom: either both exact generations for this saved
+            // The mapping is written as one atom: either exact generations for this saved
             // origin, or nothing, which leaves close unknown/held until a successful Save.
             let captured = binding_view.as_ref().and_then(|(origin, view)| {
                 verified_generations(
                     view,
+                    profile.unified_worker_id.as_deref(),
                     profile.image_worker_id.as_deref(),
                     profile.video_worker_id.as_deref(),
                     epoch_now(),
@@ -1672,12 +1776,14 @@ pub(crate) fn manager_update_profile(
                 .map(|generations| (origin.clone(), generations))
             });
             match captured {
-                Some((origin, (image, video))) => {
+                Some((origin, (unified, image, video))) => {
+                    profile.unified_worker_generation = unified;
                     profile.image_worker_generation = image;
                     profile.video_worker_generation = video;
                     profile.binding_origin = Some(origin);
                 }
                 None => {
+                    profile.unified_worker_generation = None;
                     profile.image_worker_generation = None;
                     profile.video_worker_generation = None;
                     profile.binding_origin = None;
@@ -1781,17 +1887,60 @@ pub(crate) fn record_seeding(shared: &Shared, profile_id: &str, note: &str) {
     }
 }
 
-/// The first worker id bound for a kind across saved accounts, for automatic pairing.
-pub(crate) fn first_bound_worker_id(app: &tauri::AppHandle, kind: &str) -> Option<String> {
+fn bound_worker_ids_in_stored(stored: &Stored, kind: &str) -> Vec<String> {
+    let mut ids = Vec::new();
+    for profile in &stored.profiles {
+        let candidate = match kind {
+            "unified" => profile.unified_worker_id.as_deref(),
+            "image" => profile.image_worker_id.as_deref(),
+            "video" => profile.video_worker_id.as_deref(),
+            "audio" => profile.audio_worker_id.as_deref(),
+            _ => None,
+        };
+        if let Some(id) = candidate.map(str::trim).filter(|id| !id.is_empty()) {
+            if !ids.iter().any(|existing| existing == id) {
+                ids.push(id.to_string());
+            }
+        }
+    }
+    if kind == "unified" && ids.is_empty() {
+        let any_legacy_bound = stored.profiles.iter().any(|profile| {
+            [
+                &profile.image_worker_id,
+                &profile.video_worker_id,
+                &profile.audio_worker_id,
+            ]
+            .iter()
+            .any(|id| id.as_deref().map(str::trim).is_some_and(|id| !id.is_empty()))
+        });
+        if any_legacy_bound {
+            let fallback = super::seeding::stored("unified")
+                .map(|(id, _)| id)
+                .filter(|id| !id.trim().is_empty())
+                .unwrap_or_else(|| "story-studio-1".to_string());
+            ids.push(fallback);
+        }
+    }
+    ids
+}
+
+/// All bound worker ids for a kind across saved accounts, in profile order, for automatic pairing.
+pub(crate) fn bound_worker_ids_for_kind(app: &tauri::AppHandle, kind: &str) -> Vec<String> {
     use tauri::Manager;
     let manager = app.state::<BrowserManager>();
-    let guard = locked(&manager.shared).ok()?;
-    let stored = guard.stored.as_ref()?;
-    stored.profiles.iter().find_map(|profile| match kind {
-        "image" => profile.image_worker_id.clone(),
-        "video" => profile.video_worker_id.clone(),
-        _ => None,
-    })
+    let Ok(guard) = locked(&manager.shared) else {
+        return Vec::new();
+    };
+    let Some(stored) = guard.stored.as_ref() else {
+        return Vec::new();
+    };
+    bound_worker_ids_in_stored(stored, kind)
+}
+
+/// The first worker id bound for a kind across saved accounts, for automatic pairing.
+#[allow(dead_code)]
+pub(crate) fn first_bound_worker_id(app: &tauri::AppHandle, kind: &str) -> Option<String> {
+    bound_worker_ids_for_kind(app, kind).into_iter().next()
 }
 
 /// What Chrome registered for each open profile when Relay last prepared it. Preparation-time
@@ -1864,18 +2013,7 @@ pub(crate) fn manager_open_profiles(
             profile.desired_open = true;
             profile.open_failures = 0;
             clear_close(profile);
-            opened.push((
-                GatewayProfile {
-                    id: profile.id.clone(),
-                    image_worker_id: profile.image_worker_id.clone(),
-                    video_worker_id: profile.video_worker_id.clone(),
-                    audio_worker_id: profile.audio_worker_id.clone(),
-                    binding_origin: profile.binding_origin.clone(),
-                    image_worker_generation: profile.image_worker_generation.clone(),
-                    video_worker_generation: profile.video_worker_generation.clone(),
-                },
-                resident,
-            ));
+            opened.push((GatewayProfile::from_stored(profile), resident));
         }
         Ok(())
     })?;
@@ -1898,6 +2036,11 @@ pub(crate) fn manager_open_profiles(
         // Taken after the cache guard is gone; reconcile holds the state lock and then this cache,
         // so nesting them the other way round would be a deadlock.
         let mut inner = locked(&manager.shared)?;
+        for (profile, resident) in &opened {
+            if !resident {
+                inner.signin_profiles.remove(&profile.id);
+            }
+        }
         let ids: Vec<&str> = opened.iter().map(|(profile, _)| profile.id.as_str()).collect();
         forget_last_launch(&mut inner, &ids);
     }
@@ -1906,15 +2049,21 @@ pub(crate) fn manager_open_profiles(
         let targets: Vec<(String, Vec<String>)> = opened
             .iter()
             .filter_map(|(profile, _)| {
-                let ids: Vec<String> = [
+                let mut ids = Vec::new();
+                for id in [
+                    profile.unified_worker_id.clone(),
                     profile.image_worker_id.clone(),
                     profile.video_worker_id.clone(),
                     profile.audio_worker_id.clone(),
                 ]
                 .into_iter()
                 .flatten()
-                .filter(|id| !id.trim().is_empty())
-                .collect();
+                {
+                    let trimmed = id.trim();
+                    if !trimmed.is_empty() && !ids.iter().any(|existing| existing == trimmed) {
+                        ids.push(trimmed.to_string());
+                    }
+                }
                 (!ids.is_empty()).then(|| (profile.id.clone(), ids))
             })
             .collect();
@@ -2009,6 +2158,64 @@ pub(crate) fn manager_open_profiles(
         }
     }
     Ok(snapshot)
+}
+
+/// Launches one profile's Chrome cleanly with zero debugging flags and no control pipe so
+/// Google Sign-In works without "This browser or app may not be secure". Extensions are not
+/// loaded and dispatch is not enabled; close and click Open to resume worker mode.
+#[tauri::command]
+pub(crate) fn manager_open_signin_profile(
+    window: WebviewWindow,
+    manager: State<'_, BrowserManager>,
+    profile_id: String,
+) -> Result<Snapshot, String> {
+    super::local_only(&window)?;
+    let shared = &manager.shared;
+    let chrome = shared
+        .chrome
+        .clone()
+        .ok_or_else(|| "Google Chrome was not found in Applications; no profile was started.".to_string())?;
+    reconcile(shared)?;
+    {
+        let mut inner = locked(shared)?;
+        let mut stored = stored_or_error(&inner)?.clone();
+        let profile = stored
+            .profiles
+            .iter_mut()
+            .find(|profile| profile.id == profile_id)
+            .ok_or("Unknown browser profile.")?;
+        if !profile.enabled {
+            return Err("This profile is disabled.".into());
+        }
+        if profile.close_pending {
+            return Err(
+                "Close is still finishing for this profile; wait for Chrome to exit before opening for sign-in."
+                    .into(),
+            );
+        }
+        if profile.pid.is_some() {
+            return Err(
+                "Close this browser before opening it in sign-in mode (no flags).".into(),
+            );
+        }
+        profile.desired_open = true;
+        profile.open_failures = 0;
+        clear_close(profile);
+        launch_signin(shared, profile, &chrome)?;
+        validate_state(&stored)?;
+        save_state(&shared.state_path, &stored)?;
+        inner.stored = Some(stored);
+        inner.errors.remove(&profile_id);
+        inner.attention.remove(&profile_id);
+        inner.signin_profiles.insert(profile_id.clone());
+        inner.seeding.insert(
+            profile_id.clone(),
+            "Sign-in mode (no debugging flags, no extensions loaded). Sign into Google, then close and click Open for worker mode."
+                .into(),
+        );
+    }
+    shared.gateway.cache().closes.remove(&profile_id);
+    finish(shared)
 }
 
 /// Show activates the exact managed profile's own running process. It cannot launch Chrome,
@@ -2110,15 +2317,22 @@ fn stop_dispatch(shared: &Shared, profile_ids: &[String]) {
 
 /// The non-empty worker ids bound to one account.
 fn bound_worker_ids(profile: &StoredProfile) -> Vec<String> {
-    [
+    let mut ids = Vec::new();
+    for id in [
+        profile.unified_worker_id.clone(),
         profile.image_worker_id.clone(),
         profile.video_worker_id.clone(),
         profile.audio_worker_id.clone(),
     ]
     .into_iter()
     .flatten()
-    .filter(|id| !id.trim().is_empty())
-    .collect()
+    {
+        let trimmed = id.trim();
+        if !trimmed.is_empty() && !ids.iter().any(|existing| existing == trimmed) {
+            ids.push(trimmed.to_string());
+        }
+    }
+    ids
 }
 
 /// Explicit owner force close. Only a verified Relay-owned process with Gateway's fresh
@@ -2163,15 +2377,7 @@ pub(crate) fn manager_force_close_profiles(
                 .get(&pid)
                 .map(|row| ownership(row, profile, chrome.as_deref()) == Ownership::Verified)
                 .unwrap_or(false);
-            let input = GatewayProfile {
-                id: profile.id.clone(),
-                image_worker_id: profile.image_worker_id.clone(),
-                video_worker_id: profile.video_worker_id.clone(),
-                audio_worker_id: profile.audio_worker_id.clone(),
-                binding_origin: profile.binding_origin.clone(),
-                image_worker_generation: profile.image_worker_generation.clone(),
-                video_worker_generation: profile.video_worker_generation.clone(),
-            };
+            let input = GatewayProfile::from_stored(profile);
             match force_close_action(owned, paid_work_block(&input)) {
                 Ok(()) => forced.push((id.clone(), pid)),
                 Err(reason) => failures.push((id.clone(), reason)),
@@ -2263,7 +2469,7 @@ pub(crate) async fn manager_save_settings(
 // ---------------------------------------------------------------------------
 
 fn build_snapshot(shared: &Shared) -> Result<Snapshot, String> {
-    let (stored, errors, attention, measurement, seeding) = {
+    let (stored, errors, attention, measurement, seeding, signin_profiles) = {
         let inner = locked(shared)?;
         let stored = stored_or_error(&inner)?.clone();
         (
@@ -2272,6 +2478,7 @@ fn build_snapshot(shared: &Shared) -> Result<Snapshot, String> {
             inner.attention.clone(),
             inner.measurement.clone(),
             inner.seeding.clone(),
+            inner.signin_profiles.clone(),
         )
     };
     let gateway_profiles = gateway_profiles(&stored);
@@ -2309,6 +2516,7 @@ fn build_snapshot(shared: &Shared) -> Result<Snapshot, String> {
                     || readings
                         .get(&profile.id)
                         .is_some_and(|reading| reading.attention),
+                signin_mode: alive && signin_profiles.contains(&profile.id),
                 gateway: gateway_snapshot(profile, readings.get(&profile.id)),
             }
         })
@@ -2390,6 +2598,7 @@ fn gateway_snapshot(profile: &StoredProfile, reading: Option<&GatewayReading>) -
         activity: reading.activity.unwrap_or_else(|| "unknown".into()),
         provider: reading.provider,
         account_id: reading.account_id,
+        unified_worker_id: profile.unified_worker_id.clone(),
         image_worker_id: profile.image_worker_id.clone(),
         video_worker_id: profile.video_worker_id.clone(),
         audio_worker_id: profile.audio_worker_id.clone(),
@@ -2611,6 +2820,8 @@ fn reconcile(shared: &Shared) -> Result<(), String> {
     let mut measurement = measure(&stored, chrome.as_deref());
     let mut errors = std::mem::take(&mut guard.errors);
     let mut attention = std::mem::take(&mut guard.attention);
+    let mut signin_profiles = std::mem::take(&mut guard.signin_profiles);
+    let mut seeding_rows: HashMap<String, String> = HashMap::new();
 
     for profile in stored.profiles.iter_mut() {
         let ownership = profile.pid.map(|pid| {
@@ -2647,6 +2858,7 @@ fn reconcile(shared: &Shared) -> Result<(), String> {
             }
             Some(Ownership::Reused) | None if profile.pid.is_some() => {
                 let wanted = profile.desired_open;
+                let was_signin = signin_profiles.remove(&profile.id);
                 // Say so rather than forgetting silently: a pid we cannot verify is an orphan we
                 // found, and the next reader should be able to see it happened.
                 if let Some(pid) = profile.pid {
@@ -2657,7 +2869,18 @@ fn reconcile(shared: &Shared) -> Result<(), String> {
                 }
                 forget_process(profile);
                 changed = true;
-                if wanted && !profile.close_pending {
+                if was_signin && !profile.close_pending {
+                    profile.desired_open = false;
+                    profile.open_failures = 0;
+                    clear_close(profile);
+                    errors.remove(&profile.id);
+                    attention.remove(&profile.id);
+                    seeding_rows.insert(
+                        profile.id.clone(),
+                        "Sign-in browser closed — click Open to start worker mode with extensions."
+                            .into(),
+                    );
+                } else if wanted && !profile.close_pending {
                     profile.open_failures = profile.open_failures.saturating_add(1);
                     errors.insert(profile.id.clone(), exit_message(profile.open_failures));
                     if profile.open_failures >= MAX_OPEN_ATTEMPTS {
@@ -2701,15 +2924,7 @@ fn reconcile(shared: &Shared) -> Result<(), String> {
                     );
                 }
             } else if owned {
-                let input = GatewayProfile {
-                    id: profile.id.clone(),
-                    image_worker_id: profile.image_worker_id.clone(),
-                    video_worker_id: profile.video_worker_id.clone(),
-                    audio_worker_id: profile.audio_worker_id.clone(),
-                    binding_origin: profile.binding_origin.clone(),
-                    image_worker_generation: profile.image_worker_generation.clone(),
-                    video_worker_generation: profile.video_worker_generation.clone(),
-                };
+                let input = GatewayProfile::from_stored(profile);
                 // A local close never asks Gateway first: the deadline below is the safety
                 // net. Explicit paid work still blocks every escalation, exactly like Force.
                 let paid = paid_work_block(&input);
@@ -2771,7 +2986,6 @@ fn reconcile(shared: &Shared) -> Result<(), String> {
     }
 
     let settings = stored.settings.clone();
-    let mut seeding_rows: HashMap<String, String> = HashMap::new();
     let mut last_admitted = stored.last_admitted;
     let mut launched = false;
     if let Some(chrome_path) = chrome.as_deref() {
@@ -2827,6 +3041,7 @@ fn reconcile(shared: &Shared) -> Result<(), String> {
     guard.measurement = measurement;
     guard.errors = errors;
     guard.attention = attention;
+    guard.signin_profiles = signin_profiles;
     for (id, line) in seeding_rows {
         guard.seeding.insert(id, line);
     }
@@ -3297,6 +3512,41 @@ fn forget_process(profile: &mut StoredProfile) {
     profile.binary = None;
 }
 
+/// Builds a clean Chrome command with only `--user-data-dir` and zero debugging flags.
+fn signin_command(chrome: &Path, directory: &Path) -> Command {
+    let mut command = Command::new(chrome);
+    command.arg(user_data_arg(directory));
+    own_process_group(&mut command);
+    command
+}
+
+/// Launches Chrome cleanly with zero debugging flags and no control pipe for Google Sign-In.
+fn launch_signin(shared: &Shared, profile: &mut StoredProfile, chrome: &Path) -> Result<(), String> {
+    let directory = profile_dir(shared, &profile.id)?;
+    let mut command = signin_command(chrome, &directory);
+    let child = command
+        .spawn()
+        .map_err(|_| "Could not start Google Chrome for this profile.".to_string())?;
+    shared
+        .prepared
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .remove(&profile.id);
+    let pid = child.id();
+    let binary = chrome.to_string_lossy().into_owned();
+    profile.pid = Some(pid);
+    profile.binary = Some(binary.clone());
+    {
+        let mut children = shared
+            .children
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        children.insert(pid, SpawnLease { child, devtools: None });
+    }
+    profile.pid_started = capture_identity(shared, pid, &binary);
+    Ok(())
+}
+
 fn launch(shared: &Shared, profile: &mut StoredProfile, chrome: &Path) -> Result<(Vec<String>, Vec<String>), String> {
     let directory = profile_dir(shared, &profile.id)?;
     let (extension_directories, mut problems) = super::extensions::loadable_extensions(&shared.app);
@@ -3349,10 +3599,31 @@ fn launch(shared: &Shared, profile: &mut StoredProfile, chrome: &Path) -> Result
                     .iter()
                     .find(|(folder, _)| super::seeding::kind_for_dir(folder) == Some("unified"))
                 {
-                    let bound = super::seeding::stored("unified")
-                        .map(|(worker_id, _)| worker_id)
-                        .or_else(|| profile.image_worker_id.clone())
-                        .or_else(|| profile.video_worker_id.clone())
+                    let bound = profile
+                        .unified_worker_id
+                        .clone()
+                        .filter(|value| !value.is_empty())
+                        .or_else(|| {
+                            let has_legacy = profile
+                                .image_worker_id
+                                .as_deref()
+                                .is_some_and(|value| !value.is_empty())
+                                || profile
+                                    .video_worker_id
+                                    .as_deref()
+                                    .is_some_and(|value| !value.is_empty())
+                                || profile
+                                    .audio_worker_id
+                                    .as_deref()
+                                    .is_some_and(|value| !value.is_empty());
+                            has_legacy.then(|| {
+                                super::seeding::stored("unified")
+                                    .map(|(worker_id, _)| worker_id)
+                                    .or_else(|| profile.image_worker_id.clone())
+                                    .or_else(|| profile.video_worker_id.clone())
+                                    .unwrap_or_else(|| "story-studio-1".to_string())
+                            })
+                        })
                         .filter(|value| !value.is_empty());
                     if let Some(bound) = bound {
                         let (seeded, line, readiness) = super::seeding::seed_via_worker(
@@ -3370,6 +3641,11 @@ fn launch(shared: &Shared, profile: &mut StoredProfile, chrome: &Path) -> Result
                             Some(reason) => format!("{line} · {reason}"),
                             None => line,
                         });
+                    } else {
+                        seeding.push(
+                            "Story Studio: not seeded — no worker id is bound to this account"
+                                .to_string(),
+                        );
                     }
                 } else {
                     for (kind, bound) in [
@@ -3599,7 +3875,9 @@ fn append_profile(stored: &mut Stored, raw_label: &str) -> Result<String, String
         image_worker_id: None,
         video_worker_id: None,
         audio_worker_id: None,
+        unified_worker_id: None,
         binding_origin: None,
+        unified_worker_generation: None,
         image_worker_generation: None,
         video_worker_generation: None,
         pid: None,
@@ -3739,29 +4017,80 @@ fn validate_state(stored: &Stored) -> Result<(), String> {
         }
         highest = highest.max(profile.number);
         validate_label(&profile.label)?;
+        validate_worker(profile.unified_worker_id.as_deref())?;
         validate_worker(profile.image_worker_id.as_deref())?;
         validate_worker(profile.video_worker_id.as_deref())?;
+        validate_worker(profile.audio_worker_id.as_deref())?;
+        validate_generation(profile.unified_worker_generation.as_deref())?;
         validate_generation(profile.image_worker_generation.as_deref())?;
         validate_generation(profile.video_worker_generation.as_deref())?;
+        let unified = profile
+            .unified_worker_id
+            .as_deref()
+            .filter(|id| !id.is_empty());
+        let image = profile
+            .image_worker_id
+            .as_deref()
+            .filter(|id| !id.is_empty());
+        let video = profile
+            .video_worker_id
+            .as_deref()
+            .filter(|id| !id.is_empty());
         match (
             &profile.binding_origin,
+            &profile.unified_worker_generation,
             &profile.image_worker_generation,
             &profile.video_worker_generation,
         ) {
-            (None, None, None) => {}
-            (Some(origin), Some(_), Some(_)) => {
+            (None, None, None, None) => {}
+            (Some(origin), unified_gen, image_gen, video_gen) => {
                 validate_binding_origin(origin)?;
-                let image = profile
-                    .image_worker_id
-                    .as_deref()
-                    .filter(|id| !id.is_empty());
-                let video = profile
-                    .video_worker_id
-                    .as_deref()
-                    .filter(|id| !id.is_empty());
-                if image.is_none() || video.is_none() || image == video {
+                if unified_gen.is_some() && unified.is_none() {
+                    return Err(
+                        "A saved unified worker binding is missing its worker identifier; the file was not changed."
+                            .into(),
+                    );
+                }
+                if image_gen.is_some() && image.is_none() {
+                    return Err(
+                        "A saved image worker binding is missing its worker identifier; the file was not changed."
+                            .into(),
+                    );
+                }
+                if video_gen.is_some() && video.is_none() {
+                    return Err(
+                        "A saved video worker binding is missing its worker identifier; the file was not changed."
+                            .into(),
+                    );
+                }
+                let has_unified = unified.is_some() && unified_gen.is_some();
+                let has_legacy_pair =
+                    image.is_some() && video.is_some() && image_gen.is_some() && video_gen.is_some();
+                if !has_unified && !has_legacy_pair {
+                    return Err(
+                        "A saved worker credential-generation mapping is incomplete; the file was not changed."
+                            .into(),
+                    );
+                }
+                if !has_unified && image == video {
                     return Err(
                         "A saved worker binding needs distinct image and video workers; the file was not changed."
+                            .into(),
+                    );
+                }
+                if has_unified
+                    && ((image.is_some() && image == unified)
+                        || (video.is_some() && video == unified)
+                        || (image.is_some() && image == video))
+                {
+                    return Err(
+                        "A saved worker binding needs distinct workers; the file was not changed."
+                            .into(),
+                    );
+                }
+                if has_unified && (image_gen.is_some() != video_gen.is_some()) {
+                    return Err(
+                        "A saved worker credential-generation mapping is incomplete; the file was not changed."
                             .into(),
                     );
                 }
@@ -3893,9 +4222,11 @@ mod tests {
             enabled: true,
             desired_open: false,
             audio_worker_id: None,
-        image_worker_id: Some("image-worker-1".into()),
+            unified_worker_id: None,
+            image_worker_id: Some("image-worker-1".into()),
             video_worker_id: None,
             binding_origin: None,
+            unified_worker_generation: None,
             image_worker_generation: None,
             video_worker_generation: None,
             pid: None,
@@ -4015,10 +4346,12 @@ mod tests {
     fn unbound_profiles_close_locally_and_close_asks_only_bound_workers() {
         let unbound = GatewayProfile {
             id: "one".into(),
+            unified_worker_id: None,
             audio_worker_id: None,
-                    image_worker_id: None,
+            image_worker_id: None,
             video_worker_id: Some(String::new()),
             binding_origin: None,
+            unified_worker_generation: None,
             image_worker_generation: None,
             video_worker_generation: None,
         };
@@ -4502,10 +4835,12 @@ mod tests {
     fn profile(image: Option<&str>, video: Option<&str>) -> GatewayProfile {
         GatewayProfile {
             id: "profile-1".into(),
+            unified_worker_id: None,
             audio_worker_id: None,
-                    image_worker_id: image.map(ToString::to_string),
+            image_worker_id: image.map(ToString::to_string),
             video_worker_id: video.map(ToString::to_string),
             binding_origin: None,
+            unified_worker_generation: None,
             image_worker_generation: None,
             video_worker_generation: None,
         }
@@ -4514,10 +4849,12 @@ mod tests {
     fn bound_profile() -> GatewayProfile {
         GatewayProfile {
             id: "profile-1".into(),
+            unified_worker_id: None,
             audio_worker_id: None,
-                    image_worker_id: Some("image-1".into()),
+            image_worker_id: Some("image-1".into()),
             video_worker_id: Some("video-1".into()),
             binding_origin: Some("https://gateway.example".into()),
+            unified_worker_generation: None,
             image_worker_generation: Some("gen-image".into()),
             video_worker_generation: Some("gen-video".into()),
         }
@@ -4751,10 +5088,12 @@ mod tests {
     fn worker_ids_aggregate_each_explicit_binding_once() {
         let same = GatewayProfile {
             id: "profile-1".into(),
+            unified_worker_id: None,
             audio_worker_id: None,
-                    image_worker_id: Some("same".into()),
+            image_worker_id: Some("same".into()),
             video_worker_id: Some("same".into()),
             binding_origin: None,
+            unified_worker_generation: None,
             image_worker_generation: None,
             video_worker_generation: None,
         };
@@ -4882,16 +5221,16 @@ mod tests {
     fn a_bound_kind_captures_its_generation_and_an_unbound_kind_stays_none() {
         let view = pair_view();
         assert_eq!(
-            verified_generations(&view, Some("image-1"), Some("video-1"), NOW),
-            Some((Some("gen-image".into()), Some("gen-video".into())))
+            verified_generations(&view, None, Some("image-1"), Some("video-1"), NOW),
+            Some((None, Some("gen-image".into()), Some("gen-video".into())))
         );
         assert!(
-            verified_generations(&view, Some("image-1"), Some("image-1"), NOW).is_none(),
+            verified_generations(&view, None, Some("image-1"), Some("image-1"), NOW).is_none(),
             "one worker cannot fill both kinds"
         );
         assert_eq!(
-            verified_generations(&view, Some("image-1"), None, NOW),
-            Some((Some("gen-image".into()), None)),
+            verified_generations(&view, None, Some("image-1"), None, NOW),
+            Some((None, Some("gen-image".into()), None)),
             "an image-only account verifies only its image worker"
         );
 
@@ -4902,7 +5241,7 @@ mod tests {
             ],
             vec![],
         );
-        assert!(verified_generations(&wrong_kind, Some("image-1"), Some("video-1"), NOW).is_none());
+        assert!(verified_generations(&wrong_kind, None, Some("image-1"), Some("video-1"), NOW).is_none());
 
         let without_generation = manager_view(
             vec![
@@ -4912,14 +5251,14 @@ mod tests {
             vec![],
         );
         assert!(
-            verified_generations(&without_generation, Some("image-1"), Some("video-1"), NOW)
+            verified_generations(&without_generation, None, Some("image-1"), Some("video-1"), NOW)
                 .is_none(),
             "a missing generation is never invented"
         );
 
         let mut stale = pair_view();
         stale.received_at = NOW - 1000.0;
-        assert!(verified_generations(&stale, Some("image-1"), Some("video-1"), NOW).is_none());
+        assert!(verified_generations(&stale, None, Some("image-1"), Some("video-1"), NOW).is_none());
     }
 
     #[test]
@@ -5140,5 +5479,129 @@ mod tests {
             manager_gateway::close_safety_for_bindings_at(&later, &bindings, NOW).safe_to_close
         );
         assert!(attempt_revision_mismatch(&later, &attempt).is_some());
+    }
+
+    #[test]
+    fn unified_worker_binding_validates_captures_generation_and_drives_pacing_without_legacy_pair() {
+        let mut stored = Stored::default();
+        append_profile(&mut stored, "Unified").expect("profile");
+        stored.profiles[0].unified_worker_id = Some("story-studio-1".into());
+        stored.profiles[0].binding_origin = Some("https://gateway.example:8787".into());
+        stored.profiles[0].unified_worker_generation = Some("gen-unified".into());
+        assert!(validate_state(&stored).is_ok());
+
+        let saved = serde_json::to_vec(&stored).expect("state encodes");
+        let reloaded = parse_state(&saved).expect("state reloads");
+        assert_eq!(
+            reloaded.profiles[0].unified_worker_id.as_deref(),
+            Some("story-studio-1")
+        );
+        assert_eq!(
+            reloaded.profiles[0].unified_worker_generation.as_deref(),
+            Some("gen-unified")
+        );
+
+        // Missing generation for unified worker (with no legacy pair) is incomplete.
+        let mut incomplete = stored.clone();
+        incomplete.profiles[0].unified_worker_generation = None;
+        assert!(validate_state(&incomplete).is_err());
+
+        let requested = manager_gateway::Pacing {
+            min_seconds: 5.0,
+            max_seconds: 15.0,
+        };
+        let mut unified_worker = bound_worker("story-studio-1", "all", "gen-unified", "rev-1");
+        unified_worker["control"]["pacing"] = serde_json::to_value(&requested).unwrap();
+        unified_worker["state"]["pacing"] = serde_json::to_value(&requested).unwrap();
+        let view = manager_view(
+            vec![unified_worker],
+            vec![account("flow", "account-1", &["story-studio-1"])],
+        );
+
+        assert_eq!(
+            verified_generations(&view, Some("story-studio-1"), None, None, NOW),
+            Some((Some("gen-unified".into()), None, None))
+        );
+
+        let gp = GatewayProfile::from_stored(&stored.profiles[0]);
+        let bindings =
+            expected_bindings(&gp, "https://gateway.example:8787").expect("unified bindings");
+        assert_eq!(bindings.len(), 1);
+        assert_eq!(bindings[0].worker_id, "story-studio-1");
+        assert_eq!(bindings[0].kind, "all");
+        assert_eq!(bindings[0].credential_generation, "gen-unified");
+
+        assert_eq!(
+            pacing_worker_ids(&view, std::slice::from_ref(&gp), "https://gateway.example:8787", NOW)
+                .unwrap(),
+            vec!["story-studio-1".to_string()]
+        );
+        assert!(pacing_is_applied(
+            &view,
+            &[gp],
+            "https://gateway.example:8787",
+            &requested,
+            NOW
+        ));
+
+        // fill_initial_bindings fills unified_worker_generation automatically.
+        let mut fresh = Stored::default();
+        append_profile(&mut fresh, "Pair Unified").expect("profile");
+        fresh.profiles[0].unified_worker_id = Some("story-studio-1".into());
+        fill_initial_bindings(&mut fresh, "https://gateway.example:8787", &view, NOW);
+        assert_eq!(
+            fresh.profiles[0].unified_worker_generation.as_deref(),
+            Some("gen-unified")
+        );
+        assert_eq!(
+            fresh.profiles[0].binding_origin.as_deref(),
+            Some("https://gateway.example:8787")
+        );
+    }
+
+    #[test]
+    fn bound_worker_ids_in_stored_supports_multiple_unified_profiles_legacy_fallback_and_audio() {
+        let mut stored = Stored::default();
+        append_profile(&mut stored, "One").expect("one");
+        append_profile(&mut stored, "Two").expect("two");
+        assert!(bound_worker_ids_in_stored(&stored, "unified").is_empty());
+
+        stored.profiles[0].unified_worker_id = Some("story-studio-1".into());
+        stored.profiles[1].unified_worker_id = Some("story-studio-2".into());
+        stored.profiles[1].audio_worker_id = Some("audio-2".into());
+        assert_eq!(
+            bound_worker_ids_in_stored(&stored, "unified"),
+            vec!["story-studio-1".to_string(), "story-studio-2".to_string()]
+        );
+        assert_eq!(
+            bound_worker_ids_in_stored(&stored, "audio"),
+            vec!["audio-2".to_string()]
+        );
+
+        // Legacy profile without unified_worker_id falls back to story-studio-1 when another kind is bound.
+        let mut legacy = Stored::default();
+        append_profile(&mut legacy, "Legacy").expect("legacy");
+        legacy.profiles[0].image_worker_id = Some("image-1".into());
+        assert_eq!(
+            bound_worker_ids_in_stored(&legacy, "unified"),
+            vec!["story-studio-1".to_string()]
+        );
+    }
+
+    #[test]
+    fn signin_command_has_zero_debugging_flags() {
+        let cmd = signin_command(
+            Path::new("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"),
+            Path::new("/tmp/relay-profile-1"),
+        );
+        let args: Vec<String> = cmd
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(args, vec!["--user-data-dir=/tmp/relay-profile-1"]);
+        assert!(!args.iter().any(|arg| arg.contains("remote-debugging")));
+        assert!(!args
+            .iter()
+            .any(|arg| arg.contains("enable-unsafe-extension-debugging")));
     }
 }

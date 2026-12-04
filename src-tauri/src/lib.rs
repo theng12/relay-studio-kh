@@ -702,6 +702,10 @@ async fn test_extension_worker(
     Ok(WorkerCheck { kind, state, note })
 }
 
+fn worker_kind_matches(answered_kind: &str, kind: &str) -> bool {
+    answered_kind == kind || (kind == "unified" && answered_kind == "all")
+}
+
 /// Gateway's health reply says who answered; any disagreement is named, never smoothed over.
 fn classify_worker_health(body: &str, saved_id: &str, kind: &str) -> (&'static str, String) {
     let Ok(value) = serde_json::from_str::<serde_json::Value>(body) else {
@@ -718,7 +722,7 @@ fn classify_worker_health(body: &str, saved_id: &str, kind: &str) -> (&'static s
             format!("This token belongs to worker {answered_id}, not the saved {saved_id}. Save the matching id or mint a new token."),
         );
     }
-    if answered_kind != kind {
+    if !worker_kind_matches(answered_kind, kind) {
         return (
             "mismatch",
             format!("This token is for {answered_kind} work, not {kind}."),
@@ -758,7 +762,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| { report_second_launch(app); }))
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, None))
-        .invoke_handler(tauri::generate_handler![get_settings, save_settings, open_gateway, open_support_link, open_launcher, pairing::pairing_status, pairing::pairing_refresh, gateway_health, test_extension_worker, quit_app, data_folder, open_data_folder, extensions::get_extension_setup, extensions::open_extension_settings, extensions::prepare_extension, extensions::set_extension_enabled, seeding::extension_worker_status, seeding::save_extension_worker, seeding::clear_extension_worker, extensions::show_extension_folder, manager_gateway::manager_read_gateway, manager_gateway::manager_control_gateway, manager_gateway::manager_paired_gateway, browser_manager::manager_pair_gateway, browser_manager::manager_clear_gateway, browser_manager::manager_snapshot, browser_manager::manager_loaded_extensions, browser_manager::manager_add_profiles, browser_manager::manager_update_profile, browser_manager::manager_delete_profile, browser_manager::manager_open_profiles, browser_manager::manager_show_profiles, browser_manager::manager_close_profiles, browser_manager::manager_force_close_profiles, browser_manager::manager_save_settings, maintenance::maintenance_hold, maintenance::maintenance_release])
+        .invoke_handler(tauri::generate_handler![get_settings, save_settings, open_gateway, open_support_link, open_launcher, pairing::pairing_status, pairing::pairing_refresh, gateway_health, test_extension_worker, quit_app, data_folder, open_data_folder, extensions::get_extension_setup, extensions::open_extension_settings, extensions::prepare_extension, extensions::set_extension_enabled, seeding::extension_worker_status, seeding::save_extension_worker, seeding::clear_extension_worker, extensions::show_extension_folder, manager_gateway::manager_read_gateway, manager_gateway::manager_control_gateway, manager_gateway::manager_paired_gateway, browser_manager::manager_pair_gateway, browser_manager::manager_clear_gateway, browser_manager::manager_snapshot, browser_manager::manager_loaded_extensions, browser_manager::manager_add_profiles, browser_manager::manager_update_profile, browser_manager::manager_delete_profile, browser_manager::manager_open_profiles, browser_manager::manager_open_signin_profile, browser_manager::manager_show_profiles, browser_manager::manager_close_profiles, browser_manager::manager_force_close_profiles, browser_manager::manager_save_settings, maintenance::maintenance_hold, maintenance::maintenance_release])
         .setup(|app| {
             app.manage(browser_manager::init(app.handle())?);
             maintenance::start_http_listener(app.handle());
@@ -920,6 +924,10 @@ mod tests {
     fn a_worker_check_names_who_answered_or_what_is_wrong() {
         assert_eq!(
             classify_worker_health(r#"{"ok":true,"kind":"video","workerId":"video-1"}"#, "video-1", "video").0,
+            "verified"
+        );
+        assert_eq!(
+            classify_worker_health(r#"{"ok":true,"kind":"all","workerId":"story-studio-1"}"#, "story-studio-1", "unified").0,
             "verified"
         );
         assert_eq!(

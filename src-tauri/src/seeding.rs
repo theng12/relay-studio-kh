@@ -30,11 +30,17 @@ struct Stored {
 struct CredentialFile {
     version: u8,
     workers: BTreeMap<String, Stored>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    by_worker: BTreeMap<String, Stored>,
 }
 
 impl CredentialFile {
     fn empty() -> Self {
-        Self { version: FILE_VERSION, workers: BTreeMap::new() }
+        Self {
+            version: FILE_VERSION,
+            workers: BTreeMap::new(),
+            by_worker: BTreeMap::new(),
+        }
     }
 }
 
@@ -99,14 +105,50 @@ fn read(kind: &str) -> ReadOutcome {
     }
 }
 
-fn write(kind: &str, worker_id: &str, token: &str) -> Result<(), String> {
-    let path = store_path()?;
+fn read_for_at(path: &Path, kind: &str, worker_id: &str) -> ReadOutcome {
+    match load_file(path) {
+        Ok(file) => {
+            if let Some(stored) = file.by_worker.get(worker_id) {
+                return if valid(stored) && stored.worker_id == worker_id {
+                    ReadOutcome::Found(stored.clone())
+                } else {
+                    ReadOutcome::Unreadable
+                };
+            }
+            match file.workers.get(kind) {
+                Some(stored) if valid(stored) => ReadOutcome::Found(stored.clone()),
+                Some(_) => ReadOutcome::Unreadable,
+                None => ReadOutcome::Missing,
+            }
+        }
+        Err(outcome) => outcome,
+    }
+}
+
+fn read_for(kind: &str, worker_id: &str) -> ReadOutcome {
+    let Ok(path) = store_path() else {
+        return ReadOutcome::Unreadable;
+    };
+    read_for_at(path, kind, worker_id)
+}
+
+fn write_at(path: &Path, kind: &str, worker_id: &str, token: &str) -> Result<(), String> {
     let mut file = match load_file(path) {
         Ok(file) => file,
         Err(_) => CredentialFile::empty(),
     };
-    file.workers.insert(kind.to_string(), Stored { worker_id: worker_id.to_string(), token: token.to_string() });
+    let entry = Stored {
+        worker_id: worker_id.to_string(),
+        token: token.to_string(),
+    };
+    file.by_worker.insert(worker_id.to_string(), entry.clone());
+    file.workers.insert(kind.to_string(), entry);
     save_file(path, &file)
+}
+
+fn write(kind: &str, worker_id: &str, token: &str) -> Result<(), String> {
+    let path = store_path()?;
+    write_at(path, kind, worker_id, token)
 }
 
 fn remove(kind: &str) -> Result<(), String> {
@@ -115,7 +157,9 @@ fn remove(kind: &str) -> Result<(), String> {
         Ok(file) => file,
         Err(_) => CredentialFile::empty(),
     };
-    file.workers.remove(kind);
+    if let Some(removed) = file.workers.remove(kind) {
+        file.by_worker.remove(&removed.worker_id);
+    }
     save_file(path, &file)
 }
 
@@ -141,6 +185,19 @@ pub(crate) fn stored(kind: &str) -> Option<(String, String)> {
         ReadOutcome::Found(entry) => Some((entry.worker_id, entry.token)),
         _ => None,
     }
+}
+
+fn stored_for_at(path: &Path, kind: &str, worker_id: &str) -> Option<(String, String)> {
+    match read_for_at(path, kind, worker_id) {
+        ReadOutcome::Found(entry) if entry.worker_id == worker_id => Some((entry.worker_id, entry.token)),
+        _ => None,
+    }
+}
+
+/// The stored credential for a specific worker id, falling back to `kind` for v1 files.
+pub(crate) fn stored_for(kind: &str, worker_id: &str) -> Option<(String, String)> {
+    let path = store_path().ok()?;
+    stored_for_at(path, kind, worker_id)
 }
 
 /// Stores a token minted through the local pairing file.
@@ -252,7 +309,7 @@ pub(crate) fn seed_via_worker(
     let Some(bound) = bound_worker_id.filter(|value| !value.is_empty()) else {
         return (false, format!("{}: not seeded — no worker id is bound to this account", label(kind)), None);
     };
-    let stored = match read(kind) {
+    let stored = match read_for(kind, bound) {
         ReadOutcome::Found(value) => value,
         ReadOutcome::Missing => return (false, format!("{}: not seeded — no worker token saved in Relay", label(kind)), None),
         ReadOutcome::Unreadable => return (false, format!("{}: not seeded — its saved worker token could not be read; save it again", label(kind)), None),
@@ -462,5 +519,33 @@ mod tests {
         assert!(expr.contains("unifiedGatewayToken"));
         let readback = serde_json::json!({ "local": local, "settings": patch });
         assert!(holds_connection("unified", &readback));
+    }
+
+    #[test]
+    fn per_worker_credentials_do_not_overwrite_each_other_and_fall_back_to_v1_kind() {
+        let path = temp_path("per-worker");
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        // Existing v1 JSON without `by_worker` still parses and resolves matching worker_id.
+        let v1 = r#"{"version":1,"workers":{"unified":{"worker_id":"story-studio-1","token":"ekw_v1"}}}"#;
+        crate::storage::write_private(&path, v1.as_bytes()).unwrap();
+        assert_eq!(
+            stored_for_at(&path, "unified", "story-studio-1"),
+            Some(("story-studio-1".into(), "ekw_v1".into()))
+        );
+        assert_eq!(stored_for_at(&path, "unified", "story-studio-2"), None);
+
+        // Storing multiple unified workers keeps both tokens intact without overwriting each other.
+        write_at(&path, "unified", "story-studio-1", "ekw_one").unwrap();
+        write_at(&path, "unified", "story-studio-2", "ekw_two").unwrap();
+        assert_eq!(
+            stored_for_at(&path, "unified", "story-studio-1"),
+            Some(("story-studio-1".into(), "ekw_one".into()))
+        );
+        assert_eq!(
+            stored_for_at(&path, "unified", "story-studio-2"),
+            Some(("story-studio-2".into(), "ekw_two".into()))
+        );
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 }

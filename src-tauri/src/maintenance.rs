@@ -449,7 +449,7 @@ fn hold_http(manager: &BrowserManager, url: &str) -> Result<(u16, Vec<u8>), Stri
     crate::browser_manager::log_line(manager, &settled_line(&answer));
     if answer.in_flight == 0 && answer.waiting == 0 {
         thread::spawn(|| {
-            thread::sleep(Duration::from_secs(3));
+            thread::sleep(Duration::from_secs(30));
             let mut guard = lock();
             if crate::sparkle::update_state() == 0 && guard.is_paused() {
                 guard.resume();

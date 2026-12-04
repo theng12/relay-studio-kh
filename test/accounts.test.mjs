@@ -90,8 +90,8 @@ test('attention keeps a direct show action even while the profile is already ope
 });
 
 test('worker bindings clear with an empty string while absent arguments stay unchanged', () => {
-  assert.deepEqual(profileUpdatePayload({ label: '  Studio ', enabled: true, imageWorkerId: '', videoWorkerId: ' video-1 ' }), {
-    label: 'Studio', enabled: true, imageWorkerId: '', videoWorkerId: 'video-1', audioWorkerId: '',
+  assert.deepEqual(profileUpdatePayload({ label: '  Studio ', enabled: true, unifiedWorkerId: ' story-studio-1 ', imageWorkerId: '', videoWorkerId: ' video-1 ' }), {
+    label: 'Studio', enabled: true, unifiedWorkerId: 'story-studio-1', imageWorkerId: '', videoWorkerId: 'video-1', audioWorkerId: '',
   });
 });
 
@@ -459,7 +459,7 @@ test('desktop surface keeps native commands, password pairing and no browser tok
   const accounts = await load('../desktop/accounts.mjs');
   const browsers = await load('../desktop/browsers.mjs');
   const app = await load('../desktop/app.mjs');
-  for (const name of ['manager_snapshot', 'manager_add_profiles', 'manager_update_profile', 'manager_open_profiles', 'manager_close_profiles', 'manager_save_settings', 'manager_pair_gateway']) {
+  for (const name of ['manager_snapshot', 'manager_add_profiles', 'manager_update_profile', 'manager_open_profiles', 'manager_open_signin_profile', 'manager_close_profiles', 'manager_save_settings', 'manager_pair_gateway']) {
     assert.ok(accounts.includes(`'${name}'`), `missing native command ${name}`);
   }
   for (const name of ['manager_show_profiles', 'manager_close_profiles', 'manager_force_close_profiles']) {
@@ -615,4 +615,6 @@ test('grouped warnings read as sentences for one and many accounts', async () =>
   assert.ok(accounts.includes("'need '"), 'plural warnings use the plural verb');
   assert.ok(accounts.includes("'account' : 'accounts'"), 'the noun agrees with the count');
   assert.ok(accounts.includes('⋯ → Show details'), 'the next step names where the form moved');
+  assert.ok(accounts.includes('Sign in (no flags)'), 'the row menu offers clean sign-in without flags');
+  assert.ok(accounts.includes('Unified worker ID'), 'the details drawer exposes Unified worker ID');
 });

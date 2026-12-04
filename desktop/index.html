@@ -141,7 +141,7 @@
               <button id="close-selected" type="button" disabled>Close selected</button>
             </div>
           </div>
-          <p class="help">Relay opens a browser only when memory allows.</p>
+          <p class="help">Relay opens a browser only when memory allows. <strong>Open</strong> starts Chrome with Relay’s control pipe so Chrome 158 keeps the Story Studio extension loaded and seeded; use <strong>⋯ → Sign in (no flags)</strong> to open a clean Chrome with zero debugging flags for Google sign-in, then close it and click <strong>Open</strong>.</p>
           <p id="memory-summary" class="secondary">Memory measurements have not been read yet.</p>
           <div id="accounts-warnings" class="warning-groups" role="status" aria-live="polite" hidden></div>
 
@@ -254,7 +254,7 @@
           <label class="field">Browser<select id="browser" disabled></select></label>
           <button class="primary" id="open-extensions" type="button" disabled>Open extension settings</button>
           <p id="browser-help" class="help">Checking installed browsers...</p>
-          <p class="help">Browsers Relay opens from Accounts load these automatically — no Load unpacked and no Developer mode. Show folder is only for loading one in another browser.</p>
+          <p class="help">Browsers opened with <strong>Open</strong> from Accounts load these over Chrome’s control pipe automatically — no Load unpacked and no Developer mode. <strong>Sign in (no flags)</strong> starts Chrome cleanly without extensions or debugging flags. Show folder is only for loading one in another browser.</p>
           <ul id="extensions" class="extension-list"></ul>
           <p id="setup-state" class="secondary" role="status">Reading bundled extension availability...</p>
           <p class="help">Before loading a different version, stop or resolve active and uncertain work in Gateway. Preparing a new folder preserves previous versions and does not reload workers. Keep custom extension folders as they are.</p>
