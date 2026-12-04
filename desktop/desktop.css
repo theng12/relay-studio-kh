@@ -1,5 +1,17 @@
 /* Relay's iris identity replaces the shared Gateway blue; semantic colours stay shared.
-   html and body sit outside the shared scope, so they repeat the documented ground hexes. */
+   Shared typography, box-sizing, selection, and dialog motion tokens are self-contained here so
+   desktop builds do not depend on legacy web/ CSS extraction. */
+:root {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  scrollbar-color: var(--muted) var(--ground);
+}
+* { box-sizing: border-box; }
+button, input, textarea, select { font: inherit; }
+button, a, input { -webkit-tap-highlight-color: transparent; }
+code { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: var(--type-mono, 12px); overflow-wrap: anywhere; }
+::selection { background: var(--accent); color: #fff; }
+input { caret-color: var(--accent); }
+[hidden] { display: none !important; }
 html { color-scheme: light dark; background: light-dark(#f3f0f9, #14121c); }
 body { margin: 0; overflow: hidden; background: light-dark(#f3f0f9, #14121c); font-size: 13px; line-height: 1.6; }
 /* The shared scope declares light dark; the in-app choice overrides it here. */
@@ -34,8 +46,10 @@ html[data-appearance="system"] .window { color-scheme: light dark; }
   --type-rowTitle: 13px;
   --type-section: 14px;
   --type-pageTitle: 24px;
+  --type-mono: 12px;
   --radius-control: 6px;
   --radius-card: 12px;
+  --radius-sheet: 12px;
   box-sizing: border-box;
   display: grid;
   grid-template-columns: 220px minmax(0, 1fr);
@@ -156,9 +170,10 @@ html[data-appearance="system"] .window { color-scheme: light dark; }
   font-weight: 600;
   line-height: 1;
   white-space: nowrap;
+  cursor: pointer;
 }
 .window button:hover:not(:disabled) { border-color: var(--accent); }
-.window button:disabled { opacity: .5; }
+.window button:disabled { opacity: .5; cursor: default; }
 .window .primary { border-color: var(--accent); background: var(--accent); color: var(--accent-contrast); }
 .window .primary:hover:not(:disabled) { filter: brightness(1.06); }
 .window .ghost { border-color: transparent; background: transparent; color: var(--muted); }
@@ -352,6 +367,10 @@ dialog::backdrop { background: light-dark(rgb(31 27 46 / 45%), rgb(0 0 0 / 55%))
 dialog h2 { margin: 0 0 12px; font-size: 18px; }
 dialog p { margin: 0 0 8px; line-height: 1.6; }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+@media (prefers-reduced-motion: no-preference) {
+  dialog[open] { animation: relay-dialog-appear .16s cubic-bezier(.16, 1, .3, 1); }
+  @keyframes relay-dialog-appear { from { translate: 0 6px; } to { translate: 0 0; } }
+}
 
 .segmented { display: inline-flex; gap: 4px; width: fit-content; padding: 3px; border: 1px solid var(--line); border-radius: 8px; background: var(--ground); }
 .seg { position: relative; display: inline-flex; }

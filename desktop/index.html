@@ -4,7 +4,6 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Relay Studio KH</title>
-  <!-- RELAY_STYLE -->
   <link rel="stylesheet" href="./desktop.css">
   <script type="module" src="./app.mjs"></script>
 </head>
@@ -205,25 +204,25 @@
       <section class="page" id="page-gateway" aria-labelledby="gateway-title" hidden>
         <header class="page-head">
           <h2 id="gateway-title">Gateway</h2>
-          <p class="page-sub">Address, sign-in and the scoped manager token for these workers.</p>
+          <p class="page-sub">Address, sign-in and the scoped Gateway Studio KH manager token for these workers.</p>
         </header>
         <div class="card">
           <form id="settings">
             <label class="field">Gateway address<input id="gateway-url" type="url" autocomplete="off" spellcheck="false" placeholder="http://127.0.0.1:8787" aria-describedby="address-help"></label>
-            <p id="address-help" class="help">Type the Mac's address — a bare host or IP is enough: Relay adds <code>http://</code> and Gateway's port <code>8787</code> when you leave them out, and saves what it will actually use. When Relay and Gateway are on the same Mac, <code>127.0.0.1</code> is right; for a Gateway on another Mac use its <code>https://</code> address. Sign in through Gateway’s own interface; never put a password or token here.</p>
-            <label class="check"><input id="allow-plain-http" type="checkbox"> Allow plain HTTP to a Gateway on another Mac</label>
+            <p id="address-help" class="help">Type the Mac's address — a bare host or IP is enough: Relay Studio KH adds <code>http://</code> and Gateway Studio KH's port <code>8787</code> when you leave them out, and saves what it will actually use. When Relay Studio KH and Gateway Studio KH are on the same Mac, <code>127.0.0.1</code> is right; for a Gateway on another Mac use its <code>https://</code> address. Sign in through Gateway Studio KH’s own interface; never put a password or token here.</p>
+            <label class="check"><input id="allow-plain-http" type="checkbox"> Allow plain HTTP to a Gateway Studio KH instance on another Mac</label>
             <p class="help">Plain HTTP sends your worker token unencrypted, so anyone on that network can read it. Off by default: another Mac's Gateway needs an <code>https://</code> address. Turn this on only on a network you trust, such as a private tailnet or VPN.</p>
             <div class="actions"><button class="primary" id="save" type="submit">Save settings</button><button class="ghost" id="reconnect" type="button">Reconnect</button></div>
           </form>
           <p id="connection-state" class="secondary" role="status" aria-live="polite">Reading saved settings...</p>
           <p id="pairing-file-state" class="secondary" role="status">Checking local pairing…</p>
-          <p class="help">Closing Relay’s window keeps it available. You can close the Gateway window separately. Choose Quit Relay to stop it. Your Chrome extensions run in Chrome, not inside this app.</p>
+          <p class="help">Closing Relay Studio KH’s window keeps it available. You can close the Gateway Studio KH window separately. Choose Quit Relay Studio KH to stop it. Your Chrome extensions run in Chrome, not inside this app.</p>
         </div>
 
         <div class="card">
           <h3 id="extension-workers-title">Extension workers</h3>
-          <p>Paste each worker's id and the <code>ekw_</code> token Gateway showed once — <strong>Gateway → Providers → Browser workers → Pair</strong>. Relay keeps them in its own data folder (readable only by this Mac user), never shows the token again, and seeds them into the extension in the Chrome it opens. A kind with no token stays unseeded and says so on its account row.</p>
-          <p class="help">Nothing to pair yet? Gateway lists workers only while its worker switch is on — turn it on in <strong>Gateway → Providers → Browser workers</strong>, and its Pair action appears. A row here is working when it reads <em>Verified — Gateway answered as worker …</em>; “Saved … not verified yet” means the token is stored but Gateway has not answered for it.</p>
+          <p>Paste each worker's id and the <code>ekw_</code> token Gateway Studio KH showed once — <strong>Gateway Studio KH → Providers → Browser workers → Pair</strong>. Relay Studio KH keeps them in its own data folder (readable only by this Mac user), never shows the token again, and seeds them into the extension in the Chrome it opens. A kind with no token stays unseeded and says so on its account row.</p>
+          <p class="help">Nothing to pair yet? Gateway Studio KH lists workers only while its worker switch is on — turn it on in <strong>Gateway Studio KH → Providers → Browser workers</strong>, and its Pair action appears. A row here is working when it reads <em>Verified — Gateway answered as worker …</em>; “Saved … not verified yet” means the token is stored but Gateway Studio KH has not answered for it.</p>
           <div id="extension-workers"></div>
           <p id="extension-workers-state" class="secondary" role="status" aria-live="polite"></p>
         </div>
@@ -232,9 +231,9 @@
           <h3 id="manager-pairing-title">Gateway manager token</h3>
           <p id="manager-pairing-state" class="state off" role="status">Not paired</p>
           <p id="manager-pairing-note" class="secondary" role="status">Pairing status comes from the native manager.</p>
-          <p>A <strong>manager token</strong> is a credential scoped to the worker IDs Relay controls. Relay uses it to arm dispatch and to set pacing for those workers — it is not the <code>ekw_</code> worker token an extension uses to claim jobs, and it cannot claim or generate anything itself.</p>
-          <p>Mint it in <strong>Gateway → Providers → Browser workers</strong>, for exactly the worker IDs saved here, or with <code>POST /admin/api/extension-workers/manager</code> passing <code>manager_id</code> and <code>worker_ids</code>. It is shown once; Gateway stores only a hash, and Relay keeps its copy in its own data folder.</p>
-          <p class="help">Dispatch can also be armed without Relay holding a manager token, from the same Browser workers pane. A worker sitting at <code>204</code> is usually dispatch that was never armed, not a failed pairing.</p>
+          <p>A <strong>manager token</strong> is a credential scoped to the worker IDs Relay Studio KH controls. Relay Studio KH uses it to arm dispatch and to set pacing for those workers — it is not the <code>ekw_</code> worker token an extension uses to claim jobs, and it cannot claim or generate anything itself.</p>
+          <p>Mint it in <strong>Gateway Studio KH → Providers → Browser workers</strong>, for exactly the worker IDs saved here, or with <code>POST /admin/api/extension-workers/manager</code> passing <code>manager_id</code> and <code>worker_ids</code>. It is shown once; Gateway Studio KH stores only a hash, and Relay Studio KH keeps its copy in its own data folder.</p>
+          <p class="help">Dispatch can also be armed without Relay Studio KH holding a manager token, from the same Browser workers pane. A worker sitting at <code>204</code> is usually dispatch that was never armed, not a failed pairing.</p>
           <form id="manager-pair-form">
             <label class="field">Manager token<input id="manager-token" type="password" autocomplete="off" spellcheck="false" aria-describedby="manager-pairing-help"></label>
             <p id="manager-pairing-help" class="secondary">The token is never shown again after pairing and is never saved in browser storage.</p>
@@ -242,9 +241,9 @@
             <p id="manager-pair-error" class="secondary" role="alert" hidden></p>
           </form>
           <div class="actions">
-            <button class="ghost" id="manager-open" type="button" title="Opens Gateway's own web pages. They ask for the browser password you set in the Gateway app — this is for admin pages only, never for pairing or claiming work." aria-describedby="manager-open-help">Open Gateway admin pages…</button>
+            <button class="ghost" id="manager-open" type="button" title="Opens Gateway Studio KH's own web pages. They ask for the browser password you set in the Gateway Studio KH app — this is for admin pages only, never for pairing or claiming work." aria-describedby="manager-open-help">Open Gateway admin pages…</button>
           </div>
-          <p id="manager-open-help" class="help">Gateway's admin pages ask for the <strong>browser password set in the Gateway app</strong>. They are for watching or changing Gateway itself — never needed to pair Relay or to claim work, and never affect a paired worker.</p>
+          <p id="manager-open-help" class="help">Gateway Studio KH's admin pages ask for the <strong>browser password set in the Gateway Studio KH app</strong>. They are for watching or changing Gateway Studio KH itself — never needed to pair Relay Studio KH or to claim work, and never affect a paired worker.</p>
         </div>
       </section>
 
@@ -268,12 +267,12 @@
       <section class="page" id="page-settings" aria-labelledby="settings-title" hidden>
         <header class="page-head">
           <h2 id="settings-title">Settings</h2>
-          <p class="page-sub">Appearance, login and where Relay keeps its files.</p>
+          <p class="page-sub">Appearance, login and where Relay Studio KH keeps its files.</p>
         </header>
 
         <div class="card">
           <h3>Appearance</h3>
-          <p class="help">Applies to Relay only; macOS appearance is left untouched. System follows this Mac.</p>
+          <p class="help">Applies to Relay Studio KH only; macOS appearance is left untouched. System follows this Mac.</p>
           <div class="segmented" role="radiogroup" aria-label="Appearance">
             <label class="seg"><input type="radio" name="appearance" value="system"><span>System</span></label>
             <label class="seg"><input type="radio" name="appearance" value="light"><span>Light</span></label>
@@ -286,25 +285,25 @@
           <h3>Start at Login</h3>
           <label class="check"><input id="start-at-login" type="checkbox" disabled> Start at Login</label>
           <p id="login-state" class="secondary" role="status">Checking the saved login preference...</p>
-          <p class="help">This adds Relay itself to Login Items. Relay installs no background helper.</p>
+          <p class="help">This adds Relay Studio KH itself to Login Items. Relay Studio KH installs no background helper.</p>
         </div>
 
         <div class="card">
           <h3>Image price</h3>
           <label class="field">Credits per image (override) <input id="image-price" type="number" min="0" step="1"></label>
           <p id="image-price-state" class="secondary" role="status">Reading the saved image price...</p>
-          <p class="help">Flow image jobs currently cost 0 credits (<code>flow.image.free</code>) unless overridden here. This sets what Relay quotes Gateway per image.</p>
+          <p class="help">Flow image jobs currently cost 0 credits (<code>flow.image.free</code>) unless overridden here. This sets what Relay Studio KH quotes Gateway Studio KH per image.</p>
         </div>
 
         <div class="card">
           <h3>Window and data</h3>
-          <p>Closing the window keeps Relay running. Quit Relay from the app menu to stop it.</p>
-          <p id="data-folder" class="secondary">Reading Relay’s data folder...</p>
+          <p>Closing the window keeps Relay Studio KH running. Quit Relay Studio KH from the app menu to stop it.</p>
+          <p id="data-folder" class="secondary">Reading Relay Studio KH’s data folder...</p>
           <div class="actions">
             <button type="button" id="show-data-folder" disabled>Show folder</button>
             <button type="button" id="copy-data-folder" class="ghost" disabled>Copy path</button>
           </div>
-          <p class="help">Saved accounts and settings stay in this folder across updates. Removing it resets Relay’s saved accounts; browser profiles are kept separately.</p>
+          <p class="help">Saved accounts and settings stay in this folder across updates. Removing it resets Relay Studio KH’s saved accounts; browser profiles are kept separately.</p>
         </div>
       </section>
 
