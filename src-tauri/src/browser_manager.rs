@@ -1958,6 +1958,46 @@ pub(crate) fn first_bound_worker_id(app: &tauri::AppHandle, kind: &str) -> Optio
     bound_worker_ids_for_kind(app, kind).into_iter().next()
 }
 
+/// Assigns unique default `unified_worker_id` values to any saved profiles that have no bound worker yet.
+pub(crate) fn ensure_default_worker_ids(app: &tauri::AppHandle) -> Result<usize, String> {
+    use tauri::Manager;
+    let manager = app.state::<BrowserManager>();
+    let mut inner = locked(&manager.shared)?;
+    let mut next = stored_or_error(&inner)?.clone();
+    let mut used: Vec<String> = next
+        .profiles
+        .iter()
+        .filter_map(|p| p.unified_worker_id.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string)
+        .collect();
+    let mut assigned = 0usize;
+    for profile in next.profiles.iter_mut() {
+        let has_any = [
+            profile.unified_worker_id.as_deref(),
+            profile.image_worker_id.as_deref(),
+            profile.video_worker_id.as_deref(),
+            profile.audio_worker_id.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        .any(|v| !v.trim().is_empty());
+        if !has_any {
+            let worker_id = default_worker_id_from_used(&profile.label, profile.number, &used);
+            used.push(worker_id.clone());
+            profile.unified_worker_id = Some(worker_id);
+            assigned += 1;
+        }
+    }
+    if assigned > 0 {
+        validate_state(&next)?;
+        save_state(&manager.shared.state_path, &next)?;
+        inner.stored = Some(next);
+    }
+    Ok(assigned)
+}
+
 /// What Chrome registered for each open profile when Relay last prepared it. Preparation-time
 /// truth: the browsing browser is ordinary Chrome and has no control pipe to ask live.
 #[tauri::command]
@@ -3973,6 +4013,57 @@ fn chrome_binary() -> Option<PathBuf> {
 // State validation and persistence
 // ---------------------------------------------------------------------------
 
+fn default_worker_id_from_used(label: &str, number: u32, used: &[String]) -> String {
+    let stem = label.split('@').next().unwrap_or(label).trim().to_ascii_lowercase();
+    let mut slug = String::new();
+    let mut prev_dash = true;
+    for ch in stem.chars() {
+        if ch.is_ascii_alphanumeric() {
+            slug.push(ch);
+            prev_dash = false;
+        } else if !prev_dash {
+            slug.push('-');
+            prev_dash = true;
+        }
+        if slug.len() >= 32 {
+            break;
+        }
+    }
+    let trimmed = slug.trim_matches('-');
+    let base = if trimmed.is_empty() {
+        format!("account-{number}")
+    } else {
+        trimmed.to_string()
+    };
+    let taken = |candidate: &str| used.iter().any(|u| u.eq_ignore_ascii_case(candidate));
+    if !taken(&base) {
+        return base;
+    }
+    let with_num = format!("{base}-{number}");
+    if !taken(&with_num) {
+        return with_num;
+    }
+    let mut suffix = 2u32;
+    loop {
+        let candidate = format!("{base}-{number}-{suffix}");
+        if !taken(&candidate) {
+            return candidate;
+        }
+        suffix += 1;
+    }
+}
+
+fn default_worker_id(label: &str, number: u32, existing: &[StoredProfile]) -> String {
+    let used: Vec<String> = existing
+        .iter()
+        .filter_map(|p| p.unified_worker_id.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string)
+        .collect();
+    default_worker_id_from_used(label, number, &used)
+}
+
 fn append_profile(stored: &mut Stored, raw_label: &str) -> Result<String, String> {
     let label = validate_label(raw_label)?;
     let number = stored.next_number;
@@ -3981,6 +4072,7 @@ fn append_profile(stored: &mut Stored, raw_label: &str) -> Result<String, String
         .checked_add(1)
         .ok_or("No more stable browser profile numbers are available.")?;
     let id = new_id(&stored.profiles, number);
+    let worker_id = default_worker_id(&label, number, &stored.profiles);
     stored.profiles.push(StoredProfile {
         id: id.clone(),
         number,
@@ -3990,7 +4082,7 @@ fn append_profile(stored: &mut Stored, raw_label: &str) -> Result<String, String
         image_worker_id: None,
         video_worker_id: None,
         audio_worker_id: None,
-        unified_worker_id: None,
+        unified_worker_id: Some(worker_id),
         binding_origin: None,
         unified_worker_generation: None,
         image_worker_generation: None,
@@ -5481,6 +5573,7 @@ mod tests {
     fn pairing_fills_only_a_missing_initial_binding() {
         let mut stored = Stored::default();
         append_profile(&mut stored, "Pair").expect("profile");
+        stored.profiles[0].unified_worker_id = None;
         stored.profiles[0].image_worker_id = Some("image-1".into());
         stored.profiles[0].video_worker_id = Some("video-1".into());
 
@@ -5681,6 +5774,12 @@ mod tests {
         let mut stored = Stored::default();
         append_profile(&mut stored, "One").expect("one");
         append_profile(&mut stored, "Two").expect("two");
+        assert_eq!(
+            bound_worker_ids_in_stored(&stored, "unified"),
+            vec!["one".to_string(), "two".to_string()]
+        );
+        stored.profiles[0].unified_worker_id = None;
+        stored.profiles[1].unified_worker_id = None;
         assert!(bound_worker_ids_in_stored(&stored, "unified").is_empty());
 
         stored.profiles[0].unified_worker_id = Some("story-studio-1".into());
@@ -5698,6 +5797,7 @@ mod tests {
         // Legacy profile without unified_worker_id falls back to story-studio-1 when another kind is bound.
         let mut legacy = Stored::default();
         append_profile(&mut legacy, "Legacy").expect("legacy");
+        legacy.profiles[0].unified_worker_id = None;
         legacy.profiles[0].image_worker_id = Some("image-1".into());
         assert_eq!(
             bound_worker_ids_in_stored(&legacy, "unified"),
@@ -5746,5 +5846,25 @@ mod tests {
         assert_eq!(term_retry_error(0.0), None);
         assert_eq!(term_retry_error(CLOSE_GRACE_SECONDS - 0.1), None);
         assert!(term_retry_error(CLOSE_GRACE_SECONDS).is_some());
+    }
+
+    #[test]
+    fn default_worker_id_slugifies_emails_deduplicates_and_falls_back() {
+        let mut stored = Stored::default();
+        append_profile(&mut stored, "terencefan12@gmail.com").expect("first");
+        assert_eq!(
+            stored.profiles[0].unified_worker_id.as_deref(),
+            Some("terencefan12")
+        );
+        append_profile(&mut stored, "terencefan12@outlook.com").expect("duplicate");
+        assert_eq!(
+            stored.profiles[1].unified_worker_id.as_deref(),
+            Some("terencefan12-2")
+        );
+        append_profile(&mut stored, "!!!").expect("fallback");
+        assert_eq!(
+            stored.profiles[2].unified_worker_id.as_deref(),
+            Some("account-3")
+        );
     }
 }

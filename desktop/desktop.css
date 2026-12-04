@@ -283,7 +283,14 @@ form { display: flex; flex-direction: column; gap: 20px; }
   align-items: center;
   min-height: 44px;
   padding: 8px 16px;
+  cursor: pointer;
 }
+.tech-details {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.tech-toggle { margin-top: 10px; }
 .pick { grid-area: pick; display: flex; justify-content: center; }
 .account-identity { grid-area: identity; min-width: 0; }
 .account-status { grid-area: status; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; min-width: 0; font-size: 12px; }

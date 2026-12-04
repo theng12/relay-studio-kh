@@ -139,6 +139,7 @@
               <label class="seg"><input type="radio" name="accounts-view" value="table"><span>Table</span></label>
             </div>
             <div class="account-bulk">
+              <button id="auto-pair" type="button" title="Assign one Worker ID per account and pair with Gateway">Auto-pair with Gateway</button>
               <button class="primary" id="open-selected" type="button" disabled>Open selected</button>
               <button id="close-selected" type="button" disabled>Close selected</button>
             </div>
@@ -221,29 +222,30 @@
 
         <div class="card">
           <h3 id="extension-workers-title">Extension workers</h3>
-          <p>Paste each worker's id and the <code>ekw_</code> token Gateway Studio KH showed once — <strong>Gateway Studio KH → Providers → Browser workers → Pair</strong>. Relay Studio KH keeps them in its own data folder (readable only by this Mac user), never shows the token again, and seeds them into the extension in the Chrome it opens. A kind with no token stays unseeded and says so on its account row.</p>
-          <p class="help">Nothing to pair yet? Gateway Studio KH lists workers only while its worker switch is on — turn it on in <strong>Gateway Studio KH → Providers → Browser workers</strong>, and its Pair action appears. A row here is working when it reads <em>Verified — Gateway answered as worker …</em>; “Saved … not verified yet” means the token is stored but Gateway Studio KH has not answered for it.</p>
+          <p><strong>1 Chrome profile = 1 worker ID.</strong> Click <strong>Auto-pair with Gateway</strong> (or paste each <code>ekw_</code> token below) — never paste tokens into Chrome manually. Relay seeds every browser automatically when you click <strong>Open</strong>.</p>
+          <p class="help">A row here is working when it reads <em>Verified — Gateway answered as worker …</em>. Nothing paired yet? Make sure Gateway Studio KH has its browser worker switch turned on.</p>
+          <div class="actions"><button class="primary" id="gateway-autopair" type="button">Auto-pair all accounts with Gateway</button></div>
           <div id="extension-workers"></div>
           <p id="extension-workers-state" class="secondary" role="status" aria-live="polite"></p>
         </div>
 
         <div class="card">
-          <h3 id="manager-pairing-title">Gateway manager token</h3>
-          <p id="manager-pairing-state" class="state off" role="status">Not paired</p>
-          <p id="manager-pairing-note" class="secondary" role="status">Pairing status comes from the native manager.</p>
-          <p>A <strong>manager token</strong> is a credential scoped to the worker IDs Relay Studio KH controls. Relay Studio KH uses it to arm dispatch and to set pacing for those workers — it is not the <code>ekw_</code> worker token an extension uses to claim jobs, and it cannot claim or generate anything itself.</p>
-          <p>Mint it in <strong>Gateway Studio KH → Providers → Browser workers</strong>, for exactly the worker IDs saved here, or with <code>POST /admin/api/extension-workers/manager</code> passing <code>manager_id</code> and <code>worker_ids</code>. It is shown once; Gateway Studio KH stores only a hash, and Relay Studio KH keeps its copy in its own data folder.</p>
-          <p class="help">Dispatch can also be armed without Relay Studio KH holding a manager token, from the same Browser workers pane. A worker sitting at <code>204</code> is usually dispatch that was never armed, not a failed pairing.</p>
-          <form id="manager-pair-form">
-            <label class="field">Manager token<input id="manager-token" type="password" autocomplete="off" spellcheck="false" aria-describedby="manager-pairing-help"></label>
-            <p id="manager-pairing-help" class="secondary">The token is never shown again after pairing and is never saved in browser storage.</p>
-            <div class="actions"><button class="primary" id="manager-pair" type="submit">Pair Gateway</button><button class="ghost danger" id="manager-unpair" type="button" disabled>Unpair</button></div>
-            <p id="manager-pair-error" class="secondary" role="alert" hidden></p>
-          </form>
-          <div class="actions">
-            <button class="ghost" id="manager-open" type="button" title="Opens Gateway Studio KH's own web pages. They ask for the browser password you set in the Gateway Studio KH app — this is for admin pages only, never for pairing or claiming work." aria-describedby="manager-open-help">Open Gateway admin pages…</button>
-          </div>
-          <p id="manager-open-help" class="help">Gateway Studio KH's admin pages ask for the <strong>browser password set in the Gateway Studio KH app</strong>. They are for watching or changing Gateway Studio KH itself — never needed to pair Relay Studio KH or to claim work, and never affect a paired worker.</p>
+          <details id="manager-advanced">
+            <summary id="manager-pairing-title">Advanced: Gateway manager token (optional)</summary>
+            <p id="manager-pairing-state" class="state off" role="status">Not paired</p>
+            <p id="manager-pairing-note" class="secondary" role="status">Pairing status comes from the native manager.</p>
+            <p class="help">Optional credential scoped to Relay’s worker IDs for pacing/credit readback. You do not need this when using <strong>Auto-pair</strong> or enabling workers directly in Gateway.</p>
+            <form id="manager-pair-form">
+              <label class="field">Manager token<input id="manager-token" type="password" autocomplete="off" spellcheck="false" aria-describedby="manager-pairing-help"></label>
+              <p id="manager-pairing-help" class="secondary">The token is never shown again after pairing and is never saved in browser storage.</p>
+              <div class="actions"><button class="primary" id="manager-pair" type="submit">Pair Gateway</button><button class="ghost danger" id="manager-unpair" type="button" disabled>Unpair</button></div>
+              <p id="manager-pair-error" class="secondary" role="alert" hidden></p>
+            </form>
+            <div class="actions">
+              <button class="ghost" id="manager-open" type="button" title="Opens Gateway Studio KH's own web pages. They ask for the browser password you set in the Gateway Studio KH app — this is for admin pages only, never for pairing or claiming work." aria-describedby="manager-open-help">Open Gateway admin pages…</button>
+            </div>
+            <p id="manager-open-help" class="help">Gateway Studio KH's admin pages ask for the <strong>browser password set in the Gateway Studio KH app</strong>. They are for watching or changing Gateway Studio KH itself — never needed to pair Relay Studio KH or to claim work, and never affect a paired worker.</p>
+          </details>
         </div>
       </section>
 

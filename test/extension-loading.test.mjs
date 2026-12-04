@@ -69,7 +69,7 @@ test('account rows name the next pairing step and the bulk action never dies', a
   // 0.3.16 moved the fields behind ⋯ → Show details; the assertion follows the current copy.
   assert.match(accounts, /Add a worker ID: ⋯ → Show details/, 'the row names the fix, not a legend');
   assert.match(accounts, /Focus selected/, 'an open selection still acts by focusing');
-  assert.match(accounts, /row\.addEventListener\('click'/, 'clicking the row runs its primary action');
+  assert.match(accounts, /row\.addEventListener\('click'/, 'clicking the row bar toggles details without launching Chrome');
   assert.match(app, /pairing_refresh/, 'opening the Gateway page re-runs pairing');
   assert.match(native, /pairing::pairing_refresh/, 'the refresh command is registered');
   assert.match(browser, /crate::pairing::autopair/, 'saving a worker id re-runs pairing at once');

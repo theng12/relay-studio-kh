@@ -214,6 +214,7 @@ pub(crate) async fn disable_dispatch_for(worker_ids: &[String]) -> Result<(), St
 /// has a bound worker id. Failure is reported as a note, never fatal.
 pub(crate) async fn autopair(app: tauri::AppHandle) -> Vec<String> {
     let mut messages = Vec::new();
+    let _ = crate::browser_manager::ensure_default_worker_ids(&app);
     let endpoint = match read_endpoint() {
         Ok(Some(endpoint)) => endpoint,
         Ok(None) => {

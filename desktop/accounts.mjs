@@ -695,7 +695,7 @@ export function mountAccounts(invoke, { onAlert } = {}) {
     nextAction.hidden = true;
     status.append(connectionState, connectionDetail, activityState, creditsRow, nextAction);
 
-    // One primary action for the button and for a click anywhere on the row.
+    // Clicking the action button runs the account primary (Sign in / Open / Focus).
     const primary = () => {
       const current = snapshot?.profiles?.find((entry) => entry.id === id);
       if (!current) return;
@@ -707,17 +707,23 @@ export function mountAccounts(invoke, { onAlert } = {}) {
       const args = next.kind === 'signin' ? { profileId: id } : { profileIds: [id] };
       runCommand(command, args, [id]);
     };
+    const toggleDetails = () => {
+      details.hidden = !details.hidden;
+      detailsButton.textContent = details.hidden ? 'Show details' : 'Hide details';
+      detailsButton.setAttribute('aria-expanded', String(!details.hidden));
+    };
+    // Clicking or activating the row bar expands or retracts details instead of opening/focusing Chrome.
     row.addEventListener('click', (event) => {
       if (event.target.closest('button, input, label, a, select, textarea')) return;
-      primary();
+      toggleDetails();
     });
-    // Keyboard users get the same primary action as a click, without stealing keys from controls.
+    // Keyboard users toggle the details drawer from the row without stealing keys from controls.
     row.tabIndex = 0;
     row.addEventListener('keydown', (event) => {
       if (event.target !== row) return;
       if (event.key === 'Enter' || event.key === ' ') {
         event.preventDefault();
-        primary();
+        toggleDetails();
       }
     });
     const action = document.createElement('button');
@@ -757,11 +763,7 @@ export function mountAccounts(invoke, { onAlert } = {}) {
     detailsButton.textContent = 'Show details';
     detailsButton.setAttribute('aria-expanded', 'false');
     detailsButton.setAttribute('aria-controls', details.id);
-    detailsButton.addEventListener('click', () => {
-      details.hidden = !details.hidden;
-      detailsButton.textContent = details.hidden ? 'Show details' : 'Hide details';
-      detailsButton.setAttribute('aria-expanded', String(!details.hidden));
-    });
+    detailsButton.addEventListener('click', toggleDetails);
     const signInButton = document.createElement('button');
     signInButton.type = 'button';
     signInButton.textContent = 'Sign in (no flags)';
@@ -797,18 +799,28 @@ export function mountAccounts(invoke, { onAlert } = {}) {
     });
     actionCell.append(action, close, show, menuTrigger, menu);
     const dl = document.createElement('dl');
+    const techDl = document.createElement('dl');
     const fields = {};
-    const addField = (name, term) => {
+    let errorTerm = null;
+    const addFieldTo = (target, name, term) => {
       const dt = document.createElement('dt'); dt.textContent = term;
       const dd = document.createElement('dd'); fields[name] = dd;
-      dl.append(dt, dd);
+      if (name === 'error') errorTerm = dt;
+      target.append(dt, dd);
     };
     for (const [name, term] of [
+      ['unifiedWorker', 'Unified worker ID'],
+      ['gatewayAccount', 'Gateway account'],
+      ['credits', 'Credits'],
+      ['seeding', 'Extension seeding'],
+      ['error', 'Error'],
+    ]) addFieldTo(dl, name, term);
+    for (const [name, term] of [
       ['desired', 'Local profile'], ['process', 'Process'], ['processId', 'Process ID'], ['close', 'Close'],
-      ['error', 'Error'], ['provider', 'Provider'], ['gatewayAccount', 'Gateway account'], ['gatewaySpend', 'Gateway spending'],
-      ['unifiedWorker', 'Unified worker ID'], ['imageWorker', 'Image worker ID'], ['videoWorker', 'Video worker ID'], ['audioWorker', 'Audio worker ID'], ['nextEligible', 'Next eligible'],
-      ['credits', 'Credits'], ['memory', 'Measured memory'], ['seeding', 'Extension seeding'],
-    ]) addField(name, term);
+      ['provider', 'Provider'], ['gatewaySpend', 'Gateway spending'],
+      ['imageWorker', 'Image worker ID'], ['videoWorker', 'Video worker ID'], ['audioWorker', 'Audio worker ID'],
+      ['nextEligible', 'Next eligible'], ['memory', 'Measured memory'],
+    ]) addFieldTo(techDl, name, term);
 
     const form = document.createElement('form');
     form.className = 'profile-edit';
@@ -868,7 +880,7 @@ export function mountAccounts(invoke, { onAlert } = {}) {
     const enabledText = document.createElement('span');
     enabledText.textContent = 'Local profile enabled';
     enabledWrap.append(enabledInput, enabledText);
-    grid.append(makeField('Label', labelInput), makeField('Unified worker ID', unifiedInput), makeField('Image worker ID', imageInput), makeField('Video worker ID', videoInput), makeField('Audio worker ID', audioInput), enabledWrap);
+    grid.append(makeField('Label', labelInput), makeField('Unified worker ID', unifiedInput), enabledWrap);
     const footer = document.createElement('div');
     footer.className = 'edit-footer';
     const save = document.createElement('button');
@@ -883,10 +895,32 @@ export function mountAccounts(invoke, { onAlert } = {}) {
     note.textContent = 'Local enablement only. Gateway account enablement stays off until Gateway authorizes this worker pairing.';
     footer.append(save, labelStatus, note);
     form.append(grid, footer);
-    details.append(dl, form);
+
+    const techBox = document.createElement('div');
+    techBox.className = 'tech-details';
+    techBox.id = `tech-details-${id}`;
+    techBox.hidden = true;
+    const legacyGrid = document.createElement('div');
+    legacyGrid.className = 'edit-grid';
+    legacyGrid.append(makeField('Image worker ID', imageInput), makeField('Video worker ID', videoInput), makeField('Audio worker ID', audioInput));
+    techBox.append(techDl, legacyGrid);
+
+    const techToggle = document.createElement('button');
+    techToggle.type = 'button';
+    techToggle.className = 'ghost sm tech-toggle';
+    techToggle.textContent = 'Technical details';
+    techToggle.setAttribute('aria-expanded', 'false');
+    techToggle.setAttribute('aria-controls', techBox.id);
+    techToggle.addEventListener('click', () => {
+      techBox.hidden = !techBox.hidden;
+      techToggle.textContent = techBox.hidden ? 'Technical details' : 'Hide technical details';
+      techToggle.setAttribute('aria-expanded', String(!techBox.hidden));
+    });
+
+    details.append(dl, form, techToggle, techBox);
 
     li.append(row, message, details);
-    return { li, checkbox, ordinal, label, metaText, processState, connectionState, connectionDetail, activityState, creditsRow, action, close, show, signIn: signInButton, openWorker: openWorkerButton, remove, message, nextAction, details, detailsButton, fields, labelInput, labelStatus, unifiedInput, imageInput, videoInput, audioInput, enabledInput };
+    return { li, checkbox, ordinal, label, metaText, processState, connectionState, connectionDetail, activityState, creditsRow, action, close, show, signIn: signInButton, openWorker: openWorkerButton, remove, message, nextAction, details, detailsButton, fields, errorTerm, labelInput, labelStatus, unifiedInput, imageInput, videoInput, audioInput, enabledInput };
   }
 
   function updateRow(refs, profile) {
@@ -899,8 +933,9 @@ export function mountAccounts(invoke, { onAlert } = {}) {
     refs.processState.className = `state ${process.tone}`;
     refs.processState.textContent = process.label;
     const memory = profile.memory_mb === null || profile.memory_mb === undefined ? '' : ` · ${fmt(profile.memory_mb)} MB`;
-    const local = `${profile.enabled ? 'Ready' : 'Off'}${memory}`;
-    // The state chip already says Open or Closed; this line adds what Relay will do and local state.
+    const workerTag = value(profile.gateway?.unified_worker_id) ? ` · worker: ${value(profile.gateway?.unified_worker_id)}` : '';
+    const local = `${profile.enabled ? 'Ready' : 'Off'}${memory}${workerTag}`;
+    // The state chip already says Open or Closed; this line adds worker binding and local state.
     refs.metaText.textContent = profile.desired_open ? local : `${local} · Relay can open it`;
     const sharedLabel = connectionStateLabel(profile.gateway?.connection_state);
     const connection = connectionTier(profile.gateway);
@@ -975,7 +1010,12 @@ export function mountAccounts(invoke, { onAlert } = {}) {
     refs.fields.process.textContent = `${process.label}${profile.signin_mode ? ' (sign-in, no flags)' : ''}${process.detail ? ` — ${process.detail}` : ''}`;
     refs.fields.processId.textContent = value(profile.process_id) || 'Not running';
     refs.fields.close.textContent = profile.close_pending ? 'Waiting for a fresh safe-stop acknowledgement. No force close or job replay.' : 'Not requested';
-    refs.fields.error.textContent = value(profile.error) || 'None reported';
+    const errText = value(profile.error) || '';
+    refs.fields.error.textContent = errText || 'None reported';
+    if (refs.errorTerm) {
+      refs.errorTerm.hidden = !errText;
+      refs.fields.error.hidden = !errText;
+    }
     refs.fields.provider.textContent = value(gateway.provider) || 'Not reported';
     refs.fields.gatewayAccount.textContent = value(gateway.account_id) ? `Bound to ${gateway.account_id}. Enablement still follows Gateway authority.` : 'Not bound. Gateway account stays disabled until Gateway authorizes this worker pairing.';
     refs.fields.gatewaySpend.textContent = `${gatewaySpend(gateway)}${number(gateway.reserved) === null ? '' : ` Reserved: ${fmt(gateway.reserved)}.`}${number(gateway.available) === null ? '' : ` Available: ${fmt(gateway.available)}.`}`;
@@ -1245,6 +1285,21 @@ export function mountAccounts(invoke, { onAlert } = {}) {
       && profile.process_id !== null && value(profile.process_state) === 'open');
     if (focus.length) { runCommand('manager_show_profiles', { profileIds: focus.map((profile) => profile.id) }, focus.map((profile) => profile.id)); return; }
     setError('Selected accounts are already open, opening, waiting, or waiting to close.');
+  });
+  $('auto-pair')?.addEventListener('click', async () => {
+    if (busy || refreshing) return;
+    busy = true;
+    setControls();
+    setError(null);
+    try {
+      await invoke('pairing_refresh');
+      await reload();
+    } catch (error) {
+      setError(error);
+    } finally {
+      busy = false;
+      setControls();
+    }
   });
   $('close-selected').addEventListener('click', () => {
     const ids = closableIds(snapshot?.profiles || [], [...selection]);

@@ -323,6 +323,21 @@ $('manager-unpair')?.addEventListener('click', async () => {
   }
 });
 
+$('gateway-autopair')?.addEventListener('click', async () => {
+  const btn = $('gateway-autopair');
+  btn.disabled = true;
+  alert.clear();
+  try {
+    await loadPairingStatus(true);
+    await loadWorkerCredentials();
+    await accounts.refresh();
+  } catch (error) {
+    showError(error);
+  } finally {
+    btn.disabled = false;
+  }
+});
+
 $('version').textContent = `v${info.version}`;
 for (const release of info.releases) {
   const heading = document.createElement('h3'); heading.textContent = `v${release.version}`;
