@@ -1,5 +1,11 @@
 # What's New
 
+## 0.3.46 — 2026-12-05
+- **Row click opens details; buttons control Chrome:** Clicking an account row bar (or pressing `Enter`/`Space`) now cleanly expands or retracts its details drawer without triggering Chrome; **Sign in (no flags)**, **Open**, and **Focus** only run when clicking their action buttons.
+- **Cleaner account details & visible worker binding:** Kept essential account details (`Unified worker ID`, `Gateway account`, `Credits`, `Extension seeding`) and `Label` / `Unified worker ID` inputs up top while moving secondary diagnostics and legacy split IDs behind **Technical details**. Each account row now shows `· worker: <id>` right underneath.
+- **Automatic default Worker IDs & 1-click Auto-pair:** New accounts automatically receive a unique default Worker ID, and clicking **Auto-pair with Gateway** (on Accounts or Gateway) assigns defaults to any existing unbound profiles and pairs them in one step.
+- **Simplified Gateway page:** Hid the optional manager-token form under **Advanced: Gateway manager token (optional)** and streamlined the Extension workers instructions (`1 Chrome profile = 1 worker ID`).
+
 ## 0.3.45 — 2026-12-05
 - Fixed Relay becoming unresponsive or showing false errors when closing a managed Chrome browser (especially right after signing in):
   - Moved heavy browser snapshot, open, sign-in launch, close, and force-close Tauri commands off the macOS WebView main thread via `spawn_blocking`.
