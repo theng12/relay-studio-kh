@@ -6,6 +6,13 @@
     <description>Relay Studio KH releases</description>
     <language>en</language>
     <item>
+      <title>Relay Studio KH 0.3.46</title>
+      <sparkle:version>0.3.46</sparkle:version>
+      <sparkle:shortVersionString>0.3.46</sparkle:shortVersionString>
+      <enclosure url="https://github.com/theng12/relay-studio-kh/releases/download/0.3.46/00fd177d1d99-Relay.Studio.KH_0.3.46_aarch64.dmg" sparkle:edSignature="IQeDLQS9jtjcmM2Mk00aJpobHC/UzayjjjHJNojP81kfwsj4LzSUByGAm17GVF15uxReF0pe5ZuIMAlGF5uFBw==" length="6001845" type="application/octet-stream"/>
+      <pubDate>Fri, 04 Dec 2026 19:11:51 +0000</pubDate>
+    </item>
+    <item>
       <title>Relay Studio KH 0.3.45</title>
       <sparkle:version>0.3.45</sparkle:version>
       <sparkle:shortVersionString>0.3.45</sparkle:shortVersionString>
