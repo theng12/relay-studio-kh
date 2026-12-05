@@ -1,5 +1,8 @@
 # What's New
 
+## 0.3.48 — 2026-12-05
+- **Bundled Story Studio Extension 1.2.3:** Adds ElevenLabs (`/v1/user/subscription`) & Fish Audio balance/reset probing, `limit: true` quota failover reporting, 12-hour background credit-probe backoff for exhausted accounts (with instant wakeup on reset or Gateway **Recheck**), and post-job pickup jitter for fairer concurrent multi-profile scaling.
+
 ## 0.3.47 — 2026-12-05
 - **Unified worker UI & bundled Story Studio Extension 1.2.2:** Removed the Legacy split workers section from Gateway pairing and split Image/Video/Audio worker ID fields from Account Technical Details; bundles Story Studio Extension `1.2.2` with 16-reference Google Flow (`BELUGA` / `HARBOR_SEAL`) image support, MIME-matched upload filenames, and strict `mediaId` upload checks.
 

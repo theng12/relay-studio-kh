@@ -4,22 +4,22 @@
     {
       "id": "unified",
       "name": "Story Studio Extension",
-      "version": "1.2.2",
-      "source_commit": "eb313fb9b1fda94b282a820ef6f55ecc89954941",
+      "version": "1.2.3",
+      "source_commit": "533c9de548d01915c7f30cdd7691dbf0e4cfb0d9",
       "accepted": true,
-      "manifest_sha256": "8318e9d7fbed117c125f58ea1610d841b52064562c5fbe83b231eb7b78658abe",
+      "manifest_sha256": "99f75aabf988aa959d681276fe3c049a9088ea306fd171f2311cd349b69392ca",
       "files": [
         {
           "path": "CHANGELOG.md",
-          "sha256": "2fa9062ca503efd871b38b87eeb14d0ae83b03d1e61a8adb632c32bf520a14e6"
+          "sha256": "2f911e34dbb43c67fc8eeb93433930412aa1b8c2f2b09eff40d840c2fd981dca"
         },
         {
           "path": "manifest.json",
-          "sha256": "8318e9d7fbed117c125f58ea1610d841b52064562c5fbe83b231eb7b78658abe"
+          "sha256": "99f75aabf988aa959d681276fe3c049a9088ea306fd171f2311cd349b69392ca"
         },
         {
           "path": "src/background.js",
-          "sha256": "028c74a065674d02f97104b4cb73a6531d3957275187e15214d303418f13ed47"
+          "sha256": "1d645a2a77b96ba3054e660c82cdde02aafe5c5a1b7958a711a2cfd0dde4fcfb"
         },
         {
           "path": "src/content/bridge-isolated.js",
@@ -35,19 +35,19 @@
         },
         {
           "path": "src/content/eleven-main.js",
-          "sha256": "6ba5cd13e182307a1264d08e66c0ba39901df8e9d278960a6c188824446783fe"
+          "sha256": "374de31a0b8f3527fe0562bec41343f30eeaa83492d345f2997be43055dd3859"
         },
         {
           "path": "src/content/eleven.js",
-          "sha256": "30b4a106e5e9fa40b356ef04a0004624207dfb7a0d6d9f9ecbb398539032d2ed"
+          "sha256": "ad1f6f1edc6795530f1f196ba74f3d23d49642722426e407a18f921f9393b84e"
         },
         {
           "path": "src/content/fish-main.js",
-          "sha256": "cdbae816a3ec3ffd5f3a30aa50ca18f520b1092a4718e48db00cfe72a0cbef50"
+          "sha256": "f5118ed4790dd436e2d58239741eb962e3948d412458b96c6d855c26164ec192"
         },
         {
           "path": "src/content/fish.js",
-          "sha256": "60d42779d1aaaa344a70dd0711e2c0ffedd1ecf7dca61090b7556be4eefd0c14"
+          "sha256": "d4ad1b56a3668d340ef2ae3b9522aca6a609534342325ef8d81382d2e17b1fd9"
         },
         {
           "path": "src/flow-recorder.js",
@@ -87,7 +87,7 @@
         },
         {
           "path": "src/lib/flow-exec.js",
-          "sha256": "0c1ca59e677fb159395bdd84984f01830c695a96a398d925f1195517d60cdf7b"
+          "sha256": "8ed2eee8f409922db62d86a2c0cf4580eb105170c235622391848ecf5d144225"
         },
         {
           "path": "src/lib/flow-tabs.js",
@@ -95,7 +95,7 @@
         },
         {
           "path": "src/lib/gateway-client.js",
-          "sha256": "e8bda8d961f876b80b13a5d6e184e343dc5edccdee315e8ee90f66f2a5e91fbe"
+          "sha256": "c2ea1cbd88891998c8791ad75e570035408e57858db6fa044af27d0c7943e458"
         },
         {
           "path": "src/lib/providers.js",
