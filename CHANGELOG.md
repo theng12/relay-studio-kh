@@ -1,5 +1,8 @@
 # What's New
 
+## 0.3.47 — 2026-12-05
+- **Unified worker UI & bundled Story Studio Extension 1.2.2:** Removed the Legacy split workers section from Gateway pairing and split Image/Video/Audio worker ID fields from Account Technical Details; bundles Story Studio Extension `1.2.2` with 16-reference Google Flow (`BELUGA` / `HARBOR_SEAL`) image support, MIME-matched upload filenames, and strict `mediaId` upload checks.
+
 ## 0.3.46 — 2026-12-05
 - **Row click opens details; buttons control Chrome:** Clicking an account row bar (or pressing `Enter`/`Space`) now cleanly expands or retracts its details drawer without triggering Chrome; **Sign in (no flags)**, **Open**, and **Focus** only run when clicking their action buttons.
 - **Cleaner account details & visible worker binding:** Kept essential account details (`Unified worker ID`, `Gateway account`, `Credits`, `Extension seeding`) and `Label` / `Unified worker ID` inputs up top while moving secondary diagnostics and legacy split IDs behind **Technical details**. Each account row now shows `· worker: <id>` right underneath.
