@@ -642,7 +642,7 @@ test('Gateway manager card includes Unpair, legacy workers collapse, alerts unif
 
   assert.match(html, /id="manager-unpair"/, 'Gateway manager card exposes an Unpair button');
   assert.match(app, /manager_clear_gateway/, 'Unpair wires to manager_clear_gateway');
-  assert.match(app, /Legacy split workers/, 'legacy split workers collapse inside details');
+  assert.doesNotMatch(app, /Legacy split workers/, 'legacy split workers UI is removed in favor of unified');
   assert.match(html, /id="app-alert"/, 'shared top-level alert banner exists');
   assert.match(html, /id="app-error-dismiss"/, 'shared top-level alert banner is dismissible');
   assert.match(shell, /export function createAlertBanner/, 'shell exports unified alert banner controller');

@@ -818,7 +818,6 @@ export function mountAccounts(invoke, { onAlert } = {}) {
     for (const [name, term] of [
       ['desired', 'Local profile'], ['process', 'Process'], ['processId', 'Process ID'], ['close', 'Close'],
       ['provider', 'Provider'], ['gatewaySpend', 'Gateway spending'],
-      ['imageWorker', 'Image worker ID'], ['videoWorker', 'Video worker ID'], ['audioWorker', 'Audio worker ID'],
       ['nextEligible', 'Next eligible'], ['memory', 'Measured memory'],
     ]) addFieldTo(techDl, name, term);
 
@@ -833,9 +832,9 @@ export function mountAccounts(invoke, { onAlert } = {}) {
         label: labelInput.value,
         enabled: enabledInput.checked,
         unifiedWorkerId: unifiedInput.value,
-        imageWorkerId: imageInput.value,
-        videoWorkerId: videoInput.value,
-        audioWorkerId: audioInput.value,
+        imageWorkerId: '',
+        videoWorkerId: '',
+        audioWorkerId: '',
       }), form);
     });
     const grid = document.createElement('div');
@@ -861,18 +860,6 @@ export function mountAccounts(invoke, { onAlert } = {}) {
     unifiedInput.type = 'text';
     unifiedInput.autocomplete = 'off';
     unifiedInput.spellcheck = false;
-    const imageInput = document.createElement('input');
-    imageInput.type = 'text';
-    imageInput.autocomplete = 'off';
-    imageInput.spellcheck = false;
-    const videoInput = document.createElement('input');
-    videoInput.type = 'text';
-    videoInput.autocomplete = 'off';
-    videoInput.spellcheck = false;
-    const audioInput = document.createElement('input');
-    audioInput.type = 'text';
-    audioInput.autocomplete = 'off';
-    audioInput.spellcheck = false;
     const enabledWrap = document.createElement('label');
     enabledWrap.className = 'check';
     const enabledInput = document.createElement('input');
@@ -900,10 +887,7 @@ export function mountAccounts(invoke, { onAlert } = {}) {
     techBox.className = 'tech-details';
     techBox.id = `tech-details-${id}`;
     techBox.hidden = true;
-    const legacyGrid = document.createElement('div');
-    legacyGrid.className = 'edit-grid';
-    legacyGrid.append(makeField('Image worker ID', imageInput), makeField('Video worker ID', videoInput), makeField('Audio worker ID', audioInput));
-    techBox.append(techDl, legacyGrid);
+    techBox.append(techDl);
 
     const techToggle = document.createElement('button');
     techToggle.type = 'button';
@@ -920,7 +904,7 @@ export function mountAccounts(invoke, { onAlert } = {}) {
     details.append(dl, form, techToggle, techBox);
 
     li.append(row, message, details);
-    return { li, checkbox, ordinal, label, metaText, processState, connectionState, connectionDetail, activityState, creditsRow, action, close, show, signIn: signInButton, openWorker: openWorkerButton, remove, message, nextAction, details, detailsButton, fields, errorTerm, labelInput, labelStatus, unifiedInput, imageInput, videoInput, audioInput, enabledInput };
+    return { li, checkbox, ordinal, label, metaText, processState, connectionState, connectionDetail, activityState, creditsRow, action, close, show, signIn: signInButton, openWorker: openWorkerButton, remove, message, nextAction, details, detailsButton, fields, errorTerm, labelInput, labelStatus, unifiedInput, enabledInput };
   }
 
   function updateRow(refs, profile) {
@@ -1002,9 +986,6 @@ export function mountAccounts(invoke, { onAlert } = {}) {
     // A pending draft and a focused caret both outrank the snapshot value.
     if (draft === null && document.activeElement !== refs.labelInput) refs.labelInput.value = label;
     setInput(refs.unifiedInput, value(gateway.unified_worker_id) || '');
-    setInput(refs.imageInput, value(gateway.image_worker_id) || '');
-    setInput(refs.videoInput, value(gateway.video_worker_id) || '');
-    setInput(refs.audioInput, value(gateway.audio_worker_id) || '');
     if (document.activeElement !== refs.enabledInput && !dirtyForms.has(refs.enabledInput.form)) refs.enabledInput.checked = Boolean(profile.enabled);
     refs.fields.desired.textContent = profile.enabled ? 'Enabled locally; Chrome profile only.' : 'Disabled locally. The saved entry stays.';
     refs.fields.process.textContent = `${process.label}${profile.signin_mode ? ' (sign-in, no flags)' : ''}${process.detail ? ` — ${process.detail}` : ''}`;
@@ -1020,9 +1001,6 @@ export function mountAccounts(invoke, { onAlert } = {}) {
     refs.fields.gatewayAccount.textContent = value(gateway.account_id) ? `Bound to ${gateway.account_id}. Enablement still follows Gateway authority.` : 'Not bound. Gateway account stays disabled until Gateway authorizes this worker pairing.';
     refs.fields.gatewaySpend.textContent = `${gatewaySpend(gateway)}${number(gateway.reserved) === null ? '' : ` Reserved: ${fmt(gateway.reserved)}.`}${number(gateway.available) === null ? '' : ` Available: ${fmt(gateway.available)}.`}`;
     refs.fields.unifiedWorker.textContent = value(gateway.unified_worker_id) || 'Not bound';
-    refs.fields.imageWorker.textContent = value(gateway.image_worker_id) || 'Not bound';
-    refs.fields.videoWorker.textContent = value(gateway.video_worker_id) || 'Not bound';
-    refs.fields.audioWorker.textContent = value(gateway.audio_worker_id) || 'Not bound';
     refs.fields.nextEligible.textContent = timeLabel(gateway.next_eligible_at) || 'Not reported';
     refs.fields.credits.replaceChildren();
     if (!credits.known) {

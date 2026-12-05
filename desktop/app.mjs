@@ -262,19 +262,7 @@ async function loadWorkerCredentials() {
       return wrap;
     };
     const primaryRows = rows.filter((row) => row.kind === 'unified');
-    const legacyRows = rows.filter((row) => row.kind !== 'unified');
     for (const row of primaryRows) list.append(buildRow(row));
-    if (legacyRows.length) {
-      const hasLegacyData = legacyRows.some((row) => row.has_token || Boolean(row.worker_id) || row.unreadable || Boolean(workerChecks[row.kind]));
-      const legacy = document.createElement('details');
-      legacy.className = 'legacy-workers';
-      legacy.open = hasLegacyData;
-      const summary = document.createElement('summary');
-      summary.textContent = 'Legacy split workers';
-      legacy.append(summary);
-      for (const row of legacyRows) legacy.append(buildRow(row));
-      list.append(legacy);
-    }
   } catch { $('extension-workers-state').textContent = 'Worker credentials could not be read. Save them again below.'; }
 }
 async function loadPairingStatus(refresh = false) {
