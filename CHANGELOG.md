@@ -1,5 +1,8 @@
 # What's New
 
+## 0.3.50 — 2026-12-06
+- **Bundled Story Studio Extension 1.2.5:** Humanized random pauses between generations are now always on — a zero or too-tight pacing range is raised to a 3–8 s floor, and the default range is 5–15 s, to cut Google Flow rejects and retries.
+
 ## 0.3.49 — 2026-12-05
 - **Bundled Story Studio Extension 1.2.4:** Replaces fixed post-job delay with randomized Gateway `control.pacing` (`minSeconds`–`maxSeconds`) or panel `humanDelay` fallback, persists `unifiedCooldownState` with `pacingCooldownUntil` telemetry across ticks, and applies `20–45s` randomized backoff after Google Flow `ogiZ0b` (`error 7`) rejects.
 

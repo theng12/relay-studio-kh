@@ -4,22 +4,22 @@
     {
       "id": "unified",
       "name": "Story Studio Extension",
-      "version": "1.2.4",
-      "source_commit": "fa0e9c1f0fff9b8c9427d69be378f9e343cc3f93",
+      "version": "1.2.5",
+      "source_commit": "752c25d9195db64696c1d9b6a2e894803c21f81f",
       "accepted": true,
-      "manifest_sha256": "44db0dc3bf6afa1af6e32995fccdd88cbbeeaa365e40a9b35885ab348b9fb046",
+      "manifest_sha256": "0ac6bb75f2db4c739b0cc5ca81d3678df5ebc80bafa7c9fed0aa019fa86be3ea",
       "files": [
         {
           "path": "CHANGELOG.md",
-          "sha256": "126db6437473ce48761a43a242e89615defb9f4fbb843cc797b38d59ed003e0d"
+          "sha256": "8ac6894ea5cbe314abd6d98dda994af17f7d95dbc0e7a6f9b84b6e5a07a381da"
         },
         {
           "path": "manifest.json",
-          "sha256": "44db0dc3bf6afa1af6e32995fccdd88cbbeeaa365e40a9b35885ab348b9fb046"
+          "sha256": "0ac6bb75f2db4c739b0cc5ca81d3678df5ebc80bafa7c9fed0aa019fa86be3ea"
         },
         {
           "path": "src/background.js",
-          "sha256": "51fc4c5438011b3eb633c59d6290aebc20e4f42b7b55ff1dfda08bd12752f477"
+          "sha256": "30478bb89260e2396721d2854b48058944981336f0f8d736712a26611d09e46b"
         },
         {
           "path": "src/content/bridge-isolated.js",
@@ -83,7 +83,7 @@
         },
         {
           "path": "src/lib/config.js",
-          "sha256": "9d1390d337461c99182c6525eec3bae835ccebd45cbe38e6595f578e92fa6b51"
+          "sha256": "4b70751d4be17d8b8269e2e65d4bebbf8da41133d34dcb915f84c97631404fb8"
         },
         {
           "path": "src/lib/flow-exec.js",
@@ -103,15 +103,15 @@
         },
         {
           "path": "src/panel/panel.css",
-          "sha256": "8ffe6f0c9b26f544c227ca442445c8dad89c3b8e5ec6a3b68cb5d908eae2bcff"
+          "sha256": "65c5c6097d5c46a0729276efa716012768b7fdf6623e9bc6d7b6f87e5082ec36"
         },
         {
           "path": "src/panel/panel.html",
-          "sha256": "97230d11f5c9a8f944b385996db64a6bbadd7e12a86823a7769bc592c48fefa1"
+          "sha256": "c32da57589b166fb1fc94ce288eb71b40580b6e765bf87804f56b496b9b87590"
         },
         {
           "path": "src/panel/panel.js",
-          "sha256": "f34b87dcf20ee870ca4386b9d670203d2be571dc09ad769d7d7976cb4adab919"
+          "sha256": "dd2f6e3f62acb3852ddc4cd7e490f62338342d9a85218afee07ef08653beb6b3"
         }
       ]
     }
